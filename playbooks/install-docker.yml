@@ -1,0 +1,90 @@
+---
+# Install Docker Engine on a fresh Ubuntu Server using apt
+
+- name: Install Docker Engine with apt
+  hosts: ubuntu
+  gather_facts: true
+  tasks:
+    - name: Skip package changes unless this playbook is meant to apply
+      ansible.builtin.debug:
+        msg: >-
+          docker_install_enabled is false. Syntax and --check can still pass.
+          Set docker_install_enabled=true on a real Ubuntu host to install.
+      when: not (docker_install_enabled | bool)
+
+    - name: Refuse anything other than apt
+      ansible.builtin.assert:
+        that:
+          - ansible_pkg_mgr == "apt"
+          - ansible_distribution == "Ubuntu"
+        fail_msg: "Docker Engine is installed with apt on Ubuntu Server, not snap."
+      when: docker_install_enabled | bool
+
+    - name: Install apt prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+        state: present
+        update_cache: true
+      become: true
+      when: docker_install_enabled | bool
+
+    - name: Ensure the apt keyrings directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+      become: true
+      when: docker_install_enabled | bool
+
+    - name: Download the Docker apt signing key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+      become: true
+      when: docker_install_enabled | bool
+
+    - name: Add the Docker apt repository
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ ansible_architecture | replace('x86_64', 'amd64') }}
+          signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/ubuntu
+          {{ ansible_distribution_release }} stable
+        filename: docker
+        state: present
+      become: true
+      when: docker_install_enabled | bool
+
+    - name: Install Docker Engine packages
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+      become: true
+      when: docker_install_enabled | bool
+
+    - name: Enable and start the Docker service
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+      become: true
+      when: docker_install_enabled | bool
+
+    - name: Let the login user run Docker without sudo
+      ansible.builtin.user:
+        name: "{{ ansible_user | default(lookup('env', 'SUDO_USER') or 'ubuntu') }}"
+        groups: docker
+        append: true
+      become: true
+      when:
+        - docker_install_enabled | bool
+        - (ansible_user is defined) or (lookup('env', 'SUDO_USER') | length > 0)
