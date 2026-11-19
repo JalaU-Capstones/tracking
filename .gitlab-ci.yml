@@ -1,0 +1,36 @@
+# Ansible configuration management lint -> validate  -> run the mock playbook
+
+
+stages:
+  - lint_playbook
+  - validate_playbook
+  - run_playbook
+
+default:
+  image: python:3.12-slim-bookworm
+  before_script:
+    - pip install --no-cache-dir 'ansible>=9,<11' ansible-lint
+    - ansible-galaxy collection install -r requirements.yml -p collections
+    - export ANSIBLE_COLLECTIONS_PATH="${CI_PROJECT_DIR}/collections"
+
+lint_playbook:
+  stage: lint_playbook
+  script:
+    - ansible-lint playbooks
+
+validate_playbook:
+  stage: validate_playbook
+  script:
+    - ansible-playbook playbooks/postgres-sonarqube.yml --syntax-check
+    - ansible-playbook playbooks/install-docker.yml --syntax-check
+    - ansible-playbook playbooks/ci-mock.yml --syntax-check
+    # --check without Docker: skip container tasks by pointing at the mock,
+    # and skip apt by disabling the Ubuntu install.
+    - ansible-playbook playbooks/ci-mock.yml --check
+    - ansible-playbook playbooks/install-docker.yml --check -i inventory/ubuntu-check.ini -e docker_install_enabled=false
+    - ansible-playbook playbooks/postgres-sonarqube.yml --syntax-check
+
+run_playbook:
+  stage: run_playbook
+  script:
+    - ansible-playbook playbooks/ci-mock.yml
