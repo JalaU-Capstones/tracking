@@ -1,0 +1,19 @@
+---
+# These are development credentials for the local SonarQube database
+
+postgres_user: sonar
+postgres_password: sonar
+postgres_db: sonar
+
+# 5432 is often taken on dev machines. The container still listens on 5432 inside the Docker network
+postgres_host_port: "55432"
+sonar_network: sonar-net
+postgres_container: sonar-postgres
+sonarqube_container: sonarqube
+#Community edition, pinned tag. Not Enterprise, not :latest
+sonarqube_image: sonarqube:25.6.0.109173-community
+sonarqube_host_port: "9000"
+#Host kernel setting SonarQube Elasticsearch requires. Needs sudo once
+vm_max_map_count: "262144"
+
+docker_install_enabled: true
