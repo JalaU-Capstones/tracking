@@ -1,0 +1,121 @@
+# Deploy Postgres  and SonarQube Community on the local Docker engine
+# Does not use sudo. SonarQube still needs vm.max_map_count on the host
+
+- name: Deploy Postgres and SonarQube Community
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Require the sonar database name from the lab
+      ansible.builtin.assert:
+        that:
+          - postgres_db == "sonar"
+          - "'community' in sonarqube_image"
+          - "':latest' not in sonarqube_image"
+        fail_msg: >-
+          postgres_db must be sonar and sonarqube_image must be a pinned
+          Community tag.
+
+    - name: Create the isolated Docker network
+      community.docker.docker_network:
+        name: "{{ sonar_network }}"
+        state: present
+
+    - name: Run Postgres and create the sonar database on first start
+      community.docker.docker_container:
+        name: "{{ postgres_container }}"
+        image: postgres:17-alpine
+        state: started
+        restart_policy: unless-stopped
+        comparisons:
+          image: strict
+          env: strict
+        networks:
+          - name: "{{ sonar_network }}"
+        volumes:
+          - sonar_postgres_data:/var/lib/postgresql/data
+        env:
+          POSTGRES_USER: "{{ postgres_user }}"
+          POSTGRES_PASSWORD: "{{ postgres_password }}"
+          POSTGRES_DB: "{{ postgres_db }}"
+        published_ports:
+          - "{{ postgres_host_port }}:5432"
+        healthcheck:
+          test:
+            - CMD-SHELL
+            - "pg_isready -U {{ postgres_user }} -d {{ postgres_db }}"
+          interval: 5s
+          timeout: 5s
+          retries: 12
+          start_period: 10s
+
+    - name: Wait until Postgres accepts connections
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ postgres_container }}"
+          - pg_isready
+          - -U
+          - "{{ postgres_user }}"
+          - -d
+          - "{{ postgres_db }}"
+      register: pg_ready
+      changed_when: false
+      retries: 20
+      delay: 3
+      until: pg_ready.rc == 0
+
+    - name: Read vm.max_map_count
+      ansible.builtin.slurp:
+        src: /proc/sys/vm/max_map_count
+      register: map_count_raw
+
+    - name: Require enough virtual memory maps before SonarQube
+      ansible.builtin.assert:
+        that:
+          - (map_count_raw.content | b64decode | trim | int) >= (vm_max_map_count | int)
+        fail_msg: >-
+          vm.max_map_count is too low for SonarQube Elasticsearch.
+          Run once: sudo sysctl -w vm.max_map_count={{ vm_max_map_count }}
+
+    - name: Run SonarQube Community against the sonar database
+      community.docker.docker_container:
+        name: "{{ sonarqube_container }}"
+        image: "{{ sonarqube_image }}"
+        state: started
+        restart_policy: unless-stopped
+        comparisons:
+          image: strict
+          env: strict
+        networks:
+          - name: "{{ sonar_network }}"
+        env:
+          SONAR_JDBC_URL: "jdbc:postgresql://{{ postgres_container }}:5432/{{ postgres_db }}"
+          SONAR_JDBC_USERNAME: "{{ postgres_user }}"
+          SONAR_JDBC_PASSWORD: "{{ postgres_password }}"
+        published_ports:
+          - "{{ sonarqube_host_port }}:9000"
+        ulimits:
+          - "nofile:131072:131072"
+          - "nproc:8192:8192"
+
+    - name: Wait until SonarQube reports UP
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ sonarqube_host_port }}/api/system/status"
+        return_content: true
+        status_code: [200]
+      register: sonar_status
+      retries: 36
+      delay: 10
+      until: (sonar_status.json.status | default('')) == 'UP'
+      failed_when: false
+
+    - name: Explain a failed SonarQube boot
+      ansible.builtin.fail:
+        msg: >-
+          SonarQube did not reach UP. Elasticsearch usually refuses to start
+          when vm.max_map_count is below {{ vm_max_map_count }}. Run once:
+          sudo sysctl -w vm.max_map_count={{ vm_max_map_count }}
+          then re-run this playbook. Current status:
+          {{ sonar_status.json | default(sonar_status.msg | default('no response')) }}
+      when: (sonar_status.json.status | default('')) != 'UP'
