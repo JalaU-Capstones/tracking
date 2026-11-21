@@ -1,0 +1,31 @@
+# CI stand-in for "run_playbook"
+# Applying the SonarQube playbook on a GitLab runner needs a Docker daemon,
+# a free port, and usually fails. This playbook runs for real and only checks that the lab contract is intact
+
+- name: Mock run of the configuration-management playbook
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Build the JDBC URL the real playbook will use
+      ansible.builtin.set_fact:
+        sonar_jdbc_url: "jdbc:postgresql://{{ postgres_container }}:5432/{{ postgres_db }}"
+
+    - name: Assert the Activity 1 contract
+      ansible.builtin.assert:
+        that:
+          - postgres_db == "sonar"
+          - postgres_user | length > 0
+          - postgres_password | length > 0
+          - "'community' in sonarqube_image"
+          - "':latest' not in sonarqube_image"
+          - sonar_jdbc_url is search('jdbc:postgresql://')
+          - sonar_jdbc_url is search('/sonar')
+        fail_msg: "Lab variables no longer match SonarQube + database sonar."
+
+    - name: Report the mock apply
+      ansible.builtin.debug:
+        msg: >-
+          run_playbook mock succeeded. JDBC={{ sonar_jdbc_url }}.
+          Image={{ sonarqube_image }}.
+          The real apply is playbooks/postgres-sonarqube.yml on a machine
+          with Docker, not on the GitLab runner.
