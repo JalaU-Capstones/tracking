@@ -1,0 +1,94 @@
+---
+- name: Require environment-scoped variables from inventory
+  ansible.builtin.assert:
+    that:
+      - qatu_base_dir is defined
+      - qatu_group is defined
+      - qatu_edge_network is defined
+      - sonarqube_image is defined
+      - sonarqube_internal_port is defined
+      - sonarqube_web_context is defined
+      - sonarqube_container_name is defined
+    fail_msg: >-
+      roles/sonarqube requires inventory variables from
+      inventories/<env>/group_vars/all/vars.yml. Load the
+      inventory or run with -e.
+    quiet: true
+  tags: [sonarqube, preflight]
+
+- name: Require SonarQube database password from vault
+  ansible.builtin.assert:
+    that:
+      - vault_sonarqube_db_password is defined
+      - vault_sonarqube_db_password | length > 0
+      - vault_sonarqube_db_password != 'REPLACE'
+    fail_msg: >-
+      vault_sonarqube_db_password must be defined in the
+      encrypted vault (see vault.yml.example).
+    quiet: true
+  no_log: true
+  tags: [sonarqube, preflight]
+
+- name: Create sonarqube-db internal network
+  community.docker.docker_network:
+    name: "{{ sonarqube_network }}"
+    driver: bridge
+    state: present
+  tags: [sonarqube, network]
+
+- name: Ensure sonarqube config directory exists
+  ansible.builtin.file:
+    path: "{{ sonarqube_config_dir }}"
+    state: directory
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0750"
+  tags: [sonarqube, dirs]
+
+- name: Render sonarqube compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ sonarqube_config_dir }}/docker-compose.yml"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+  tags: [sonarqube, config]
+
+- name: Pull sonarqube image
+  community.docker.docker_image:
+    name: "{{ sonarqube_image }}"
+    source: pull
+    state: present
+  tags: [sonarqube, image]
+
+- name: Pull sonarqube-db image
+  community.docker.docker_image:
+    name: "{{ sonarqube_db_image }}"
+    source: pull
+    state: present
+  tags: [sonarqube, image]
+
+- name: Start sonarqube compose stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ sonarqube_config_dir }}"
+    state: present
+    pull: never
+  tags: [sonarqube, compose]
+
+- name: Wait for SonarQube via container exec
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ sonarqube_container_name }}"
+      - wget
+      - -q
+      - -O
+      - /dev/null
+      - "http://127.0.0.1:{{ sonarqube_internal_port }}{{ sonarqube_web_context }}/api/system/status"
+  register: sonarqube_probe
+  changed_when: false
+  retries: "{{ sonarqube_wait_retries }}"
+  delay: "{{ sonarqube_wait_delay }}"
+  until: sonarqube_probe.rc == 0
+  tags: [sonarqube, wait]

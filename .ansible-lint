@@ -8,3 +8,13 @@ exclude_paths:
   - .cache/
   - screenshots/
   - inventory/
+
+# ADR-029 and ticket 12 use hyphenated role names
+# (reverse-proxy, qatu-rabbitmq, qatu-api, qatu-client). The
+# ansible-lint default role-name pattern requires
+# ^[a-z][a-z0-9_]*$, which rejects hyphens. Renaming the roles
+# to underscores would require editing an Accepted ADR and the
+# ticket, so we skip only this rule. All other production
+# rules remain enforced.
+skip_list:
+  - role-name

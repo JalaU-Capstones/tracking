@@ -2,3 +2,16 @@
 # Skeleton only. Copy to vault.yml and encrypt per the
 # instructions in inventories/dev/group_vars/all/vault.yml.example.
 staging_placeholder: true
+
+# GitLab Container Registry credentials.
+# Recommend a Deploy Token with read_registry scope (project
+# or group level) over a Personal Access Token.
+# Username for a Deploy Token is like
+#   gitlab+deploy-token-<N>
+# Username for a PAT is your GitLab username.
+vault_registry_username: "REPLACE"
+vault_registry_token: "REPLACE"
+
+# SonarQube database password (used by the dedicated
+# qatu-sonarqube-db container).
+vault_sonarqube_db_password: "REPLACE"

@@ -1,0 +1,64 @@
+# Render by roles/sonarqube/tasks/main.yml.
+# SonarQube Community + dedicated Postgres backend.
+# SonarQube 10.x requires an external DB (no embedded H2).
+# The DB lives on qatu-sonarqube-net (NOT on qatu-edge) so it
+# is not reachable from the lb tier.
+
+services:
+  sonarqube-db:
+    image: {{ sonarqube_db_image }}
+    container_name: {{ sonarqube_db_container_name }}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: {{ sonarqube_db_name }}
+      POSTGRES_USER: {{ sonarqube_db_user }}
+      POSTGRES_PASSWORD: "{{ vault_sonarqube_db_password }}"
+    volumes:
+      - sonarqube_db_data:/var/lib/postgresql/data
+    networks:
+      - {{ sonarqube_network }}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ sonarqube_db_user }} -d {{ sonarqube_db_name }}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  sonarqube:
+    image: {{ sonarqube_image }}
+    container_name: {{ sonarqube_container_name }}
+    restart: unless-stopped
+    depends_on:
+      sonarqube-db:
+        condition: service_healthy
+    environment:
+      SONAR_WEB_CONTEXT: "{{ sonarqube_web_context }}"
+      SONAR_JDBC_URL: "jdbc:postgresql://{{ sonarqube_db_container_name }}:5432/{{ sonarqube_db_name }}"
+      SONAR_JDBC_USERNAME: "{{ sonarqube_db_user }}"
+      SONAR_JDBC_PASSWORD: "{{ vault_sonarqube_db_password }}"
+    ulimits:
+      nofile:
+        soft: 131072
+        hard: 131072
+      nproc:
+        soft: 8192
+        hard: 8192
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_logs:/opt/sonarqube/logs
+      - sonarqube_extensions:/opt/sonarqube/extensions
+    networks:
+      - {{ qatu_edge_network }}
+      - {{ sonarqube_network }}
+
+networks:
+  {{ qatu_edge_network }}:
+    external: true
+  {{ sonarqube_network }}:
+    external: false
+
+volumes:
+  sonarqube_db_data:
+  sonarqube_data:
+  sonarqube_logs:
+  sonarqube_extensions:

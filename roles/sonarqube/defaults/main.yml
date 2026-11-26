@@ -1,0 +1,16 @@
+---
+# Role-private defaults only. Environment-scoped vars
+# (sonarqube_image, sonarqube_internal_port,
+# sonarqube_web_context, sonarqube_container_name,
+# sonarqube_quality_gate_name, sonarqube_host_url,
+# qatu_edge_network, qatu_base_dir, qatu_group) live in
+# inventories/<env>/group_vars/all/vars.yml.
+
+sonarqube_db_image: "postgres:17-alpine"
+sonarqube_db_container_name: "qatu-sonarqube-db"
+sonarqube_db_name: "sonar"
+sonarqube_db_user: "sonar"
+sonarqube_network: "qatu-sonarqube-net"
+sonarqube_config_dir: "{{ qatu_base_dir }}/sonarqube"
+sonarqube_wait_retries: 120
+sonarqube_wait_delay: 10

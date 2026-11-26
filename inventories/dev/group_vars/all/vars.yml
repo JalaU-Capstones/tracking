@@ -18,6 +18,9 @@ qatu_group: "qatu"
 
 # Container registry
 registry_base: "registry.gitlab.com/jala-university1/cohort-5/es.cssd-245.ga.t2.26.m2/sd/group-b/grupo-2"
+# Docker registry HOST (docker_login needs just the host;
+# registry_base includes the org path).
+registry_host: "registry.gitlab.com"
 api_image: "{{ registry_base }}/api:latest"
 api_image_version: "v2.1.0"
 client_image: "{{ registry_base }}/client:latest"
@@ -44,6 +47,14 @@ qatu_backend_network: "qatu-backend"
 lb_container_name: "qatu-lb"
 lb_http_port: 80
 lb_https_port: 443
+
+# Client and API container names + internal ports (used by
+# the lb nginx template and by Stage 7.5 roles).
+client_container_name: "qatu-client"
+client_internal_port: 8080
+api_container_name: "qatu-api"
+api_internal_port: 3000
+
 certs_dir: "{{ qatu_base_dir }}/certs"
 cert_fullchain_path: "{{ certs_dir }}/fullchain.pem"
 cert_privkey_path: "{{ certs_dir }}/privkey.pem"

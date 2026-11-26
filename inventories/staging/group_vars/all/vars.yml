@@ -6,3 +6,14 @@ staging_placeholder: true
 qatu_user: "qatu"
 qatu_group: "qatu"
 qatu_base_dir: "/opt/qatu"
+
+# Container registry
+# Docker registry HOST (docker_login needs just the host).
+registry_host: "registry.gitlab.com"
+
+# Client and API container names + internal ports (used by
+# the lb nginx template and by Stage 7.5 roles).
+client_container_name: "qatu-client"
+client_internal_port: 8080
+api_container_name: "qatu-api"
+api_internal_port: 3000

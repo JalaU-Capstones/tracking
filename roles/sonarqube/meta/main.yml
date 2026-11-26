@@ -1,0 +1,21 @@
+---
+galaxy_info:
+  role_name: sonarqube
+  namespace: qatu
+  author: "Grupo 2 CodigoRotosos"
+  description: >-
+    Deploy SonarQube Community with a dedicated Postgres
+    backend, served under /sonar on the shared instance
+    (single SonarQube for qatu-api and qatu-client projects).
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - qatu
+    - sonarqube
+    - quality
+dependencies: []

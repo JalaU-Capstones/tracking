@@ -1,0 +1,64 @@
+# Render by roles/reverse-proxy/tasks/main.yml.
+# nginx as reverse proxy for Qatu Marketplace (ADR-027).
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    server_tokens off;
+
+    server {
+        listen {{ lb_http_port }};
+        server_name {{ public_hostname }};
+        return 301 https://$host$request_uri;
+    }
+
+    server {
+        listen {{ lb_https_port }} ssl http2;
+        server_name {{ public_hostname }};
+
+        ssl_certificate     /etc/nginx/certs/fullchain.pem;
+        ssl_certificate_key /etc/nginx/certs/privkey.pem;
+        ssl_protocols       {{ reverse_proxy_tls_protocols }};
+        ssl_ciphers         {{ reverse_proxy_tls_ciphers }};
+        ssl_prefer_server_ciphers on;
+
+        add_header Strict-Transport-Security "max-age={{ reverse_proxy_hsts_max_age }}" always;
+
+        client_max_body_size 100M;
+
+        location {{ sonarqube_web_context }}/ {
+            proxy_pass http://{{ sonarqube_container_name }}:{{ sonarqube_internal_port }}{{ sonarqube_web_context }}/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Host $host;
+            proxy_set_header X-Forwarded-Port {{ lb_https_port }};
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
+        }
+
+        location /v1/ {
+            proxy_pass http://{{ client_container_name }}:{{ client_internal_port }}/v1/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+        }
+
+        location / {
+            proxy_pass http://{{ client_container_name }}:{{ client_internal_port }}/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+        }
+    }
+}

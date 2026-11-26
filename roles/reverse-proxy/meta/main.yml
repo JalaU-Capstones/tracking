@@ -1,0 +1,21 @@
+---
+galaxy_info:
+  role_name: reverse_proxy
+  namespace: qatu
+  author: "Grupo 2 CodigoRotosos"
+  description: >-
+    Team-managed containerized nginx lb on the qatu-edge network:
+    TLS termination, HTTP to HTTPS 301 redirect, HSTS, path
+    routing to /sonar (sonarqube) and /v1 and / (client).
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - qatu
+    - nginx
+    - reverseproxy
+dependencies: []

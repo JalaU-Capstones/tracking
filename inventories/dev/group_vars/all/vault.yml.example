@@ -27,6 +27,19 @@ vault_supabase_storage_public_url: "REPLACE"
 vault_rabbitmq_default_user: "qatu"
 vault_rabbitmq_default_pass: "REPLACE"
 
+# GitLab Container Registry credentials.
+# Recommend a Deploy Token with read_registry scope (project
+# or group level) over a Personal Access Token.
+# Username for a Deploy Token is like
+#   gitlab+deploy-token-<N>
+# Username for a PAT is your GitLab username.
+vault_registry_username: "REPLACE"
+vault_registry_token: "REPLACE"
+
+# SonarQube database password (used by the dedicated
+# qatu-sonarqube-db container).
+vault_sonarqube_db_password: "REPLACE"
+
 # University-provided TLS certificate (PEM content)
 vault_fullchain_pem: "REPLACE_WITH_PEM_BLOCK"
 vault_privkey_pem: "REPLACE_WITH_PEM_BLOCK"
