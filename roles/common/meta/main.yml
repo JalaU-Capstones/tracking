@@ -1,0 +1,19 @@
+---
+galaxy_info:
+  role_name: common
+  namespace: qatu
+  author: "Grupo 2 CodigoRotosos"
+  description: >-
+    Base OS configuration for Qatu Marketplace servers: apt cache,
+    system packages, qatu system user/group, and /opt/qatu tree.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - qatu
+    - base
+dependencies: []

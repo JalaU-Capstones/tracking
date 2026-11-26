@@ -1,0 +1,58 @@
+---
+- name: Require environment-scoped variables from inventory
+  ansible.builtin.assert:
+    that:
+      - qatu_user is defined
+      - qatu_group is defined
+      - qatu_base_dir is defined
+    fail_msg: >-
+      roles/common requires qatu_user, qatu_group, and
+      qatu_base_dir from inventories/<env>/group_vars/all.yml.
+      Load the inventory (e.g., -i inventories/dev/hosts.yml)
+      or run with -e to set them. Do not run this role
+      standalone without them.
+    quiet: true
+  tags: [common, preflight]
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [common, apt]
+
+- name: Install base system packages
+  ansible.builtin.apt:
+    name: "{{ common_packages }}"
+    state: present
+  tags: [common, packages]
+
+- name: Create qatu system group
+  ansible.builtin.group:
+    name: "{{ qatu_group }}"
+    system: true
+    state: present
+  tags: [common, user]
+
+- name: Create qatu system user
+  ansible.builtin.user:
+    name: "{{ qatu_user }}"
+    group: "{{ qatu_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    state: present
+  tags: [common, user]
+
+- name: Create /opt/qatu directory tree
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0750"
+  loop:
+    - "{{ qatu_base_dir }}"
+    - "{{ qatu_base_dir }}/certs"
+    - "{{ qatu_base_dir }}/compose"
+    - "{{ qatu_base_dir }}/data"
+  tags: [common, dirs]

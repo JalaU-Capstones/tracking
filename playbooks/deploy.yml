@@ -1,0 +1,23 @@
+---
+# Deploy Qatu Marketplace to the dev server.
+#
+# This playbook is extended incrementally:
+#   Stage 7.3 (this commit)  -> roles: common, docker
+#   Stage 7.4                -> adds reverse-proxy, sonarqube
+#   Stage 7.5                -> adds qatu-rabbitmq, qatu-api,
+#                               qatu-client
+#
+# Run from the repo root:
+#   export USER_KEY_PATH="$HOME/.ssh/<target-user-key>"
+#   ansible-playbook -i inventories/dev/hosts.yml \
+#     playbooks/deploy.yml --ask-vault-pass
+
+- name: Deploy Qatu Marketplace (foundation)
+  hosts: qatu_servers
+  gather_facts: true
+  become: true
+  roles:
+    - role: common
+      tags: [common]
+    - role: docker
+      tags: [docker]

@@ -1,0 +1,21 @@
+---
+galaxy_info:
+  role_name: docker
+  namespace: qatu
+  author: "Grupo 2 CodigoRotosos"
+  description: >-
+    Install Docker Engine and the Compose v2 plugin on Ubuntu via
+    the official Docker apt repository (never snap). Enable and
+    start the daemon; add the provisioning user to the docker
+    group.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - qatu
+    - docker
+dependencies: []

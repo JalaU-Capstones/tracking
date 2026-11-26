@@ -1,0 +1,10 @@
+---
+docker_install_enabled: true
+docker_apt_keyring_path: /etc/apt/keyrings/docker.asc
+docker_apt_key_url: https://download.docker.com/linux/ubuntu/gpg
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin

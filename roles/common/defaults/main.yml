@@ -1,0 +1,18 @@
+---
+# Role-private defaults only. Environment-scoped variables
+# (qatu_user, qatu_group, qatu_base_dir) live in
+# inventories/<env>/group_vars/all.yml — see the assert task in
+# roles/common/tasks/main.yml. Do NOT add them here: they are
+# shared with reverse-proxy, qatu-api, and qatu-client, and
+# ansible-lint's production profile correctly rejects
+# role-prefix-less variables in role defaults.
+
+common_packages:
+  - curl
+  - gnupg
+  - ca-certificates
+  - software-properties-common
+  - python3-pip
+  - python3-docker
+  - unzip
+  - wget

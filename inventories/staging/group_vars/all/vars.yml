@@ -2,3 +2,7 @@
 # Skeleton only. Populate when staging allocation is confirmed.
 # Same shape as inventories/dev/group_vars/all.yml.
 staging_placeholder: true
+
+qatu_user: "qatu"
+qatu_group: "qatu"
+qatu_base_dir: "/opt/qatu"

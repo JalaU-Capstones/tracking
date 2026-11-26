@@ -12,6 +12,7 @@ bastion_host: "devops.jala.edu"
 bastion_user: "spanish-c"
 
 # Qatu base paths
+qatu_user: "qatu"
 qatu_base_dir: "/opt/qatu"
 qatu_group: "qatu"
 
