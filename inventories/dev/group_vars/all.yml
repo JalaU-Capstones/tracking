@@ -1,0 +1,51 @@
+---
+# Non-secret configuration for the Qatu dev environment.
+# Secrets live in group_vars/all/vault.yml (encrypted).
+# See vault.yml.example for the secret key names.
+
+# Server access (confirmed for Qatu dev deployment)
+target_internal_ip: "10.27.5.254"
+target_ssh_user: "huancar"
+
+# University bastion (fixed)
+bastion_host: "devops.jala.edu"
+bastion_user: "spanish-c"
+
+# Qatu base paths
+qatu_base_dir: "/opt/qatu"
+qatu_group: "qatu"
+
+# Container registry
+registry_base: "registry.gitlab.com/jala-university1/cohort-5/es.cssd-245.ga.t2.26.m2/sd/group-b/grupo-2"
+api_image: "{{ registry_base }}/api:latest"
+api_image_version: "v2.1.0"
+client_image: "{{ registry_base }}/client:latest"
+client_image_version: "v2.0.0"
+
+# SonarQube (per ADR-027 + ADR-028)
+sonarqube_image: "sonarqube:10.7-community"
+sonarqube_web_context: "/sonar"
+sonarqube_internal_port: 9000
+sonarqube_container_name: "qatu-sonarqube"
+sonarqube_quality_gate_name: "Qatu Way"
+sonarqube_host_url: "https://{{ public_hostname }}/sonar/"
+
+# RabbitMQ
+rabbitmq_image: "rabbitmq:4.1-management-alpine"
+rabbitmq_container_name: "qatu-rabbitmq"
+
+# Networks
+qatu_edge_network: "qatu-edge"
+qatu_net_network: "qatu-net"
+qatu_backend_network: "qatu-backend"
+
+# Reverse proxy
+lb_container_name: "qatu-lb"
+lb_http_port: 80
+lb_https_port: 443
+certs_dir: "{{ qatu_base_dir }}/certs"
+cert_fullchain_path: "{{ certs_dir }}/fullchain.pem"
+cert_privkey_path: "{{ certs_dir }}/privkey.pem"
+
+# Public hostname (fixed by university)
+public_hostname: "codigorotosa.devops.jala.edu"

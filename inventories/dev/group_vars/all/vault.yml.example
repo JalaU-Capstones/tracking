@@ -1,0 +1,32 @@
+---
+# DO NOT COMMIT PLAINTEXT SECRETS.
+#
+# Copy this file to vault.yml in the same directory, fill in
+# the values, then encrypt:
+#
+#   ansible-vault encrypt inventories/dev/group_vars/all/vault.yml \
+#     --vault-password-file ~/.vault-pass-qatu
+#
+# Then commit the encrypted vault.yml.
+#
+# To edit later:
+#
+#   ansible-vault edit inventories/dev/group_vars/all/vault.yml \
+#     --vault-password-file ~/.vault-pass-qatu
+
+# Backend application secrets (from Supabase project + local config)
+vault_qatu_jwt_secret: "REPLACE"
+vault_database_url: "REPLACE"
+vault_supabase_url: "REPLACE"
+vault_supabase_anon_key: "REPLACE"
+vault_supabase_service_role_key: "REPLACE"
+vault_supabase_storage_bucket: "avatars"
+vault_supabase_storage_public_url: "REPLACE"
+
+# RabbitMQ credentials
+vault_rabbitmq_default_user: "qatu"
+vault_rabbitmq_default_pass: "REPLACE"
+
+# University-provided TLS certificate (PEM content)
+vault_fullchain_pem: "REPLACE_WITH_PEM_BLOCK"
+vault_privkey_pem: "REPLACE_WITH_PEM_BLOCK"

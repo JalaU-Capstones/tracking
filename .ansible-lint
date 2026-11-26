@@ -1,0 +1,10 @@
+---
+# Keep Lab W4 artifacts out of scope. The 7 roles and
+# playbooks/deploy.yml added in later stages are linted by
+# default (production profile).
+profile: production
+
+exclude_paths:
+  - .cache/
+  - screenshots/
+  - inventory/
