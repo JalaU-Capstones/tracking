@@ -1,0 +1,102 @@
+---
+- name: Require environment-scoped variables from inventory
+  ansible.builtin.assert:
+    that:
+      - qatu_base_dir is defined
+      - qatu_group is defined
+      - qatu_net_network is defined
+      - qatu_backend_network is defined
+      - api_image is defined
+      - api_container_name is defined
+      - api_internal_port is defined
+      - public_hostname is defined
+    fail_msg: >-
+      roles/qatu-api requires inventory variables from
+      inventories/<env>/group_vars/all/vars.yml.
+    quiet: true
+  tags: [qatu-api, preflight]
+
+- name: Require API runtime secrets from vault
+  ansible.builtin.assert:
+    that:
+      - vault_qatu_jwt_secret is defined and vault_qatu_jwt_secret != 'REPLACE'
+      - vault_database_url is defined and vault_database_url != 'REPLACE'
+      - vault_supabase_url is defined and vault_supabase_url != 'REPLACE'
+      - vault_supabase_anon_key is defined and vault_supabase_anon_key != 'REPLACE'
+      - vault_supabase_service_role_key is defined and vault_supabase_service_role_key != 'REPLACE'
+      - vault_rabbitmq_default_user is defined
+      - vault_rabbitmq_default_pass is defined and vault_rabbitmq_default_pass != 'REPLACE'
+    fail_msg: >-
+      API runtime secrets must be present in the encrypted
+      vault (jwt secret, database URL, Supabase URL/keys,
+      rabbitmq credentials). See vault.yml.example.
+    quiet: true
+  no_log: true
+  tags: [qatu-api, preflight]
+
+- name: Create qatu-net cross-repo network
+  community.docker.docker_network:
+    name: "{{ qatu_net_network }}"
+    driver: bridge
+    state: present
+  tags: [qatu-api, network]
+
+- name: Ensure qatu-api config directory exists
+  ansible.builtin.file:
+    path: "{{ qatu_api_config_dir }}"
+    state: directory
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0750"
+  tags: [qatu-api, dirs]
+
+- name: Render API runtime env file
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ qatu_api_env_file }}"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0600"
+  no_log: true
+  tags: [qatu-api, env]
+
+- name: Render qatu-api compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ qatu_api_config_dir }}/docker-compose.yml"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+  tags: [qatu-api, config]
+
+- name: Pull qatu-api image
+  community.docker.docker_image:
+    name: "{{ api_image }}"
+    source: pull
+    state: present
+  tags: [qatu-api, image]
+
+- name: Start qatu-api compose stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ qatu_api_config_dir }}"
+    state: present
+    pull: never
+  tags: [qatu-api, compose]
+
+- name: Wait for qatu-api health endpoint
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ api_container_name }}"
+      - wget
+      - -q
+      - -O
+      - /dev/null
+      - "http://127.0.0.1:{{ api_internal_port }}/health"
+  register: api_health
+  changed_when: false
+  retries: "{{ qatu_api_health_retries }}"
+  delay: "{{ qatu_api_health_delay }}"
+  until: api_health.rc == 0
+  tags: [qatu-api, wait]

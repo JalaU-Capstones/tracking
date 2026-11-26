@@ -1,0 +1,67 @@
+---
+- name: Require environment-scoped variables from inventory
+  ansible.builtin.assert:
+    that:
+      - qatu_base_dir is defined
+      - qatu_group is defined
+      - qatu_backend_network is defined
+      - rabbitmq_image is defined
+      - rabbitmq_container_name is defined
+    fail_msg: >-
+      roles/qatu-rabbitmq requires inventory variables from
+      inventories/<env>/group_vars/all/vars.yml.
+    quiet: true
+  tags: [qatu-rabbitmq, preflight]
+
+- name: Require RabbitMQ credentials from vault
+  ansible.builtin.assert:
+    that:
+      - vault_rabbitmq_default_user is defined
+      - vault_rabbitmq_default_pass is defined
+      - vault_rabbitmq_default_pass | length > 0
+      - vault_rabbitmq_default_pass != 'REPLACE'
+    fail_msg: >-
+      vault_rabbitmq_default_user and vault_rabbitmq_default_pass
+      must be defined in the encrypted vault.
+    quiet: true
+  no_log: true
+  tags: [qatu-rabbitmq, preflight]
+
+- name: Create qatu-backend internal network
+  community.docker.docker_network:
+    name: "{{ qatu_backend_network }}"
+    driver: bridge
+    state: present
+  tags: [qatu-rabbitmq, network]
+
+- name: Ensure rabbitmq config directory exists
+  ansible.builtin.file:
+    path: "{{ rabbitmq_config_dir }}"
+    state: directory
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0750"
+  tags: [qatu-rabbitmq, dirs]
+
+- name: Render rabbitmq compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ rabbitmq_config_dir }}/docker-compose.yml"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+  tags: [qatu-rabbitmq, config]
+
+- name: Pull rabbitmq image
+  community.docker.docker_image:
+    name: "{{ rabbitmq_image }}"
+    source: pull
+    state: present
+  tags: [qatu-rabbitmq, image]
+
+- name: Start rabbitmq compose stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ rabbitmq_config_dir }}"
+    state: present
+    pull: never
+  tags: [qatu-rabbitmq, compose]

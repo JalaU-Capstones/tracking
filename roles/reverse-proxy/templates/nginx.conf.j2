@@ -1,5 +1,10 @@
 # Render by roles/reverse-proxy/tasks/main.yml.
 # nginx as reverse proxy for Qatu Marketplace (ADR-027).
+#
+# Uses Docker embedded DNS (127.0.0.11) with a short valid TTL
+# so that upstreams are re-resolved per request. This allows
+# lb to start BEFORE qatu-client and qatu-sonarqube exist
+# (they are started later in deploy.yml and join qatu-edge).
 
 events {
     worker_connections 1024;
@@ -7,6 +12,8 @@ events {
 
 http {
     server_tokens off;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    resolver_timeout 5s;
 
     server {
         listen {{ lb_http_port }};
@@ -29,7 +36,8 @@ http {
         client_max_body_size 100M;
 
         location {{ sonarqube_web_context }}/ {
-            proxy_pass http://{{ sonarqube_container_name }}:{{ sonarqube_internal_port }}{{ sonarqube_web_context }}/;
+            set $sonarqube_upstream "http://{{ sonarqube_container_name }}:{{ sonarqube_internal_port }}";
+            proxy_pass $sonarqube_upstream$request_uri;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -44,7 +52,8 @@ http {
         }
 
         location /v1/ {
-            proxy_pass http://{{ client_container_name }}:{{ client_internal_port }}/v1/;
+            set $client_upstream "http://{{ client_container_name }}:{{ client_internal_port }}";
+            proxy_pass $client_upstream$request_uri;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
@@ -53,7 +62,8 @@ http {
         }
 
         location / {
-            proxy_pass http://{{ client_container_name }}:{{ client_internal_port }}/;
+            set $client_upstream "http://{{ client_container_name }}:{{ client_internal_port }}";
+            proxy_pass $client_upstream$request_uri;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;

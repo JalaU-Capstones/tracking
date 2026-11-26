@@ -1,0 +1,27 @@
+# Render by roles/qatu-client/tasks/main.yml.
+# No host port: lb fronts this container on qatu-edge.
+# Client nginx itself proxies /v1/* to api:3000 over qatu-net
+# per ADR-018.
+
+services:
+  client:
+    image: {{ client_image }}
+    container_name: {{ client_container_name }}
+    restart: unless-stopped
+    expose:
+      - "{{ client_internal_port }}"
+    networks:
+      - {{ qatu_edge_network }}
+      - {{ qatu_net_network }}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:{{ client_internal_port }}/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  {{ qatu_edge_network }}:
+    external: true
+  {{ qatu_net_network }}:
+    external: true

@@ -1,0 +1,19 @@
+---
+galaxy_info:
+  role_name: qatu_rabbitmq
+  namespace: qatu
+  author: "Grupo 2 CodigoRotosos"
+  description: >-
+    RabbitMQ broker for Qatu Marketplace: internal-only network
+    qatu-backend, no host port exposure, credentials from vault.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - qatu
+    - rabbitmq
+dependencies: []

@@ -1,0 +1,11 @@
+---
+# Role-private defaults. Environment-scoped vars
+# (api_image, api_image_version, api_container_name,
+# api_internal_port, qatu_base_dir, qatu_group, qatu_net_network,
+# qatu_backend_network, public_hostname) live in inventories/
+# <env>/group_vars/all/vars.yml.
+
+qatu_api_config_dir: "{{ qatu_base_dir }}/api"
+qatu_api_env_file: "{{ qatu_base_dir }}/.env"
+qatu_api_health_retries: 60
+qatu_api_health_delay: 10

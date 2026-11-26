@@ -1,0 +1,47 @@
+# Ansible local artifacts
+*.retry
+.ansible/
+collections/
+.cache/
+
+# Python local
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Secrets and private keys (NEVER commit these)
+# Note: encrypted vault.yml files ARE allowed and MUST be
+# committed when populated (ansible-vault handles the
+# encryption). Plaintext vault files, PEM keys, and certs
+# from operator workstations must be excluded here.
+.vault-pass*
+*.pem
+*.key
+*.crt
+*.csr
+id_rsa
+id_ed25519
+id_ecdsa
+
+# Local environment overrides
+.env
+.env.local
+.env.*.local
+
+# IDE and editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Logs and temp
+*.log
+*.tmp
+*.bak

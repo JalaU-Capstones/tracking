@@ -1,0 +1,20 @@
+---
+galaxy_info:
+  role_name: qatu_api
+  namespace: qatu
+  author: "Grupo 2 CodigoRotosos"
+  description: >-
+    Qatu API backend container: renders runtime env from vault
+    to /opt/qatu/.env, joins qatu-net and qatu-backend, runs
+    migrations on startup, gated on /health.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - qatu
+    - api
+dependencies: []
