@@ -30,12 +30,15 @@ Workstation (operator):
 - ansible-lint >= 24 (`ansible-lint --version`)
 - yamllint >= 1.32 (`yamllint --version`)
 - glab authenticated as CodeWithBotinaOficial (`glab auth status`)
-- The two SSH private keys from the university
-  (bastion + target user), base64-decoded onto disk
+- The two PEM-format SSH private keys from the university
+  (`-----BEGIN OPENSSH PRIVATE KEY----- ... -----END OPENSSH
+  PRIVATE KEY-----`)
 
 Server:
 
-- Ubuntu 22.04 or 24.04 LTS
+- Ubuntu 22.04, 24.04, or 26.04 LTS (Docker apt repo codename is
+  overridden to noble for 26.04 — see `docker_apt_distro_codename`
+  in `inventories/dev/group_vars/all/vars.yml`)
 - The provisioning user (`huancar`) has passwordless sudo
 - Inbound TCP 80 and 443 open to the university network
 
@@ -45,26 +48,27 @@ Server:
 
 All SSH traffic to the dev server goes through the university
 bastion at `devops.jala.edu`. The bastion user is `spanish-c`.
-The dev server is `huancar@10.27.5.254` on the internal network.
+The dev server is `huancar@10.27.5.146` on the internal network.
 
-### One-time key placement
+### Place the PEM keys
 
-The university provides two base64-encoded private keys as CI
-variables:
-
-- `BASTION_PRIVATE_KEY` — bastion hop key
-- `USER_KEY` — target user key
-
-Decode them onto your workstation (do NOT copy the base64
-strings around; decode once):
+The university provides two private keys already in PEM format
+(each begins with `-----BEGIN OPENSSH PRIVATE KEY-----` and ends
+with `-----END OPENSSH PRIVATE KEY-----`). Save each key verbatim
+to the paths referenced by `~/.ssh/config`:
 
 ```bash
 mkdir -p ~/.ssh
-echo "$BASTION_PRIVATE_KEY" | base64 -d > ~/.ssh/qatu-bastion
-echo "$USER_KEY"            | base64 -d > ~/.ssh/qatu-target
+# Write ~/.ssh/qatu-bastion with the bastion PEM key
+# Write ~/.ssh/qatu-target with the target PEM key
 chmod 600 ~/.ssh/qatu-bastion ~/.ssh/qatu-target
 ssh-keyscan -H devops.jala.edu >> ~/.ssh/known_hosts
 ```
+
+Do NOT base64-encode the keys for workstation use — they are
+already PEM. Base64 is only required when the keys are stored
+as GitLab CI/CD variables (future CI path, not part of Phase 1
+or Phase 2).
 
 ### SSH config for the bastion hop
 
@@ -77,7 +81,7 @@ Host devops.jala.edu
     IdentitiesOnly yes
 
 Host qatu-dev
-    HostName 10.27.5.254
+    HostName 10.27.5.146
     User huancar
     IdentityFile ~/.ssh/qatu-target
     ProxyJump devops.jala.edu
@@ -85,15 +89,18 @@ Host qatu-dev
 
 ### Smoke test
 
-Before running Ansible, verify the chain works:
-
 ```bash
 ssh qatu-dev "hostname && whoami"
 ```
 
-Expected output: the server hostname, then `huancar`. If this
-fails, fix SSH before continuing — Ansible will fail at the same
-place.
+Expected: the server hostname (e.g. `codigorotosa-lab`), then
+`huancar`.
+
+Note: `ssh spanish-c@devops.jala.edu` directly will always
+print "This account is currently not available." — the bastion
+is a jump-only account with no login shell. ProxyJump works
+without a bastion shell. Always use `ssh qatu-dev`; never
+shell into the bastion.
 
 ### Environment variable for Ansible
 
@@ -117,6 +124,11 @@ live in an encrypted `ansible-vault` file at
 The encrypted vault is **NOT committed to git** — each operator
 maintains their own copy on their workstation. The repository
 ships `vault.yml.example` as the template.
+Each operator maintains their own `vault.yml` on their own
+workstation; the file is gitignored (`inventories/*/group_vars/all/vault.yml`)
+so it can never be accidentally committed.
+Coordinate the vault password with your teammates via the team
+password manager — do not commit it anywhere.
 
 ### Create the master password
 
@@ -169,24 +181,25 @@ Run ALL of these checks from the operator workstation BEFORE
 running any ansible-playbook. Each failure has a specific
 fix in the Troubleshooting section below.
 
-### 1. Bastion reachability
+### 0. DNS resolves to the dev server (informational)
 
 ```bash
-ssh -i ~/.ssh/qatu-bastion spanish-c@devops.jala.edu "echo OK"
+dig +short codigorotosa.devops.jala.edu
 ```
 
-Expected: `OK`. If this times out, the university VPN or
-firewall is blocking outbound port 22 to `devops.jala.edu`.
+Expected: `10.27.5.146` (or your assigned IP). If empty, the
+university has not yet configured the DNS A record. Phase 1
+still runs (all containers start) but SonarQube will not be
+reachable from GitLab.com shared runners until DNS resolves.
 
-### 2. ProxyJump to target
+### 1. Bastion + ProxyJump chain
 
 ```bash
 ssh qatu-dev "hostname && whoami"
 ```
 
-Expected: the dev server hostname, then `huancar`. If this
-fails but step 1 succeeded, check `~/.ssh/config` for the
-`qatu-dev` host entry (see Bastion access section above).
+Expected: server hostname, then `huancar`. (The bastion itself is
+jump-only and will reject a direct shell — that is not an error.)
 
 ### 3. Passwordless sudo
 
@@ -204,8 +217,8 @@ proceeding.
 ssh qatu-dev "lsb_release -ds"
 ```
 
-Expected: `Ubuntu 22.04 LTS` or `Ubuntu 24.04 LTS`. Other
-versions are not supported by the roles' platform list.
+Expected: `Ubuntu 22.04 LTS`, `Ubuntu 24.04 LTS`, or `Ubuntu 26.04.1 LTS`.
+Other versions are not supported.
 
 ### 5. Target resource budget
 
@@ -219,16 +232,21 @@ If RAM is under 4 GB, SonarQube may OOM-kill during startup.
 
 ### 6. Firewall ingress (informational)
 
+From your workstation:
+
 ```bash
-# From your workstation:
-curl -sI http://10.27.5.254 | head -1
+curl -sI --connect-timeout 3 --max-time 5 \
+  http://10.27.5.146 | head -1
+curl -sI --connect-timeout 3 --max-time 5 \
+  https://10.27.5.146 | head -1
 ```
 
-Before deployment, this will time out (nginx not installed
-yet). After Phase 1, this MUST return `301 Moved Permanently`
-(or `HTTP/1.1 200` for the 80 to 443 upgrade path). If it still
-times out after Phase 1, university firewall is blocking
-inbound 80/443 — escalate to the instructor.
+Before Phase 1, both will time out (nginx not installed yet).
+After Phase 1, `http://` should return `301 Moved Permanently` and
+`https://` should return `HTTP 200` (or a self-signed warning in
+curl — add `-k`). If both still time out after Phase 1, the
+university firewall is blocking inbound 80/443 — escalate to
+the instructor.
 
 ### 7. Registry token (Phase 2 only)
 
@@ -255,6 +273,37 @@ Expected: the first three lines of the decrypted vault. If
 this fails, the vault password is wrong or the file is not
 encrypted (`$ANSIBLE_VAULT;1.1;AES256` must be line 1).
 
+### 9. Vault has no REPLACE placeholders
+
+```bash
+ansible-vault view \
+  inventories/dev/group_vars/all/vault.yml \
+  --vault-password-file ~/.vault-pass-qatu | grep -c REPLACE
+```
+
+Expected: `0`. If any `REPLACE` remains, edit the vault
+(`ansible-vault edit ...`) and fill in real values before Phase 1.
+
+Minimum required for Phase 1:
+
+- `vault_fullchain_pem` (university TLS certificate, full chain)
+- `vault_privkey_pem` (university TLS private key)
+- `vault_sonarqube_db_password`
+
+If you do not yet have the TLS certificate files from the
+university, Phase 1 is blocked. Contact the instructor to
+obtain them.
+
+Full Phase 2 additionally needs:
+
+- `vault_qatu_jwt_secret`
+- `vault_database_url`
+- `vault_supabase_url`, `vault_supabase_anon_key`,
+  `vault_supabase_service_role_key`,
+  `vault_supabase_storage_public_url`
+- `vault_rabbitmq_default_user`, `vault_rabbitmq_default_pass`
+- `vault_registry_username`, `vault_registry_token`
+
 ---
 
 ## Deploy
@@ -275,6 +324,11 @@ ansible-playbook \
   playbooks/deploy-sonarqube.yml \
   --vault-password-file ~/.vault-pass-qatu
 ```
+
+Note: the `common` role removes `python3-docker` from apt and
+installs the Python `docker` SDK via pip instead. On Ubuntu 24.04
+and 26.04 pip uses `--break-system-packages`; on 22.04 it does
+not. This makes the role work on all three Ubuntu LTS versions.
 
 Runs four roles in order:
 
@@ -514,6 +568,11 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | SonarQube `/sonar/api/system/status` returns DOWN | Postgres backend unreachable or still starting | `ssh qatu-dev "docker logs qatu-sonarqube-db --tail 50"` and `ssh qatu-dev "docker logs qatu-sonarqube --tail 50"` |
 | Phase 1 reports `Unable to find image 'qatu-client' locally` | deploy-sonarqube.yml was run but somehow included qatu-client (operator error or wrong playbook) | Confirm the command used `playbooks/deploy-sonarqube.yml`, not `playbooks/deploy.yml` |
 | Second Phase 1 run reports `changed > 0` for `docker` role | `docker_login` reauthorized (token changed) | Expected only when the vault token was rotated; otherwise inspect `docker config` on target |
+| `ssh spanish-c@devops.jala.edu "..."` prints "This account is currently not available." | Bastion is jump-only (no login shell). Expected. | Use `ssh qatu-dev` instead; the ProxyJump in `~/.ssh/config` routes through the bastion automatically. |
+| `apt install` fails on Ubuntu 26.04 with "Unable to locate package python3-docker" | `python3-docker` removed from `common_packages`; SDK is pip-installed | Expected. The pip fallback in `roles/common/tasks/main.yml` handles it. |
+| Docker apt repo 404 (missing distro entry for 26.04) | Docker has not published a repo for 26.04's codename | `docker_apt_distro_codename` is already overridden to `noble` in `vars.yml`; the warn task confirms it is in effect. Remove the override once Docker adds 26.04. |
+| `dig +short codigorotosa.devops.jala.edu` returns nothing | University DNS not configured | Contact the instructor. Phase 1 still runs; SonarQube runners in Phase 2 will fail until DNS resolves. |
+| `ansible-vault view` fails with "Decryption failed" | Wrong vault password or file corrupted | Confirm `~/.vault-pass-qatu` is the same file used when encrypting. Re-create from password manager backup. |
 
 ---
 
@@ -531,7 +590,7 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 ├── inventories/
 │   ├── dev/
 │   │   ├── hosts.yml
-│   │   └── group_vars/all/{vars.yml, vault.yml.example}
+│   │   └── group_vars/all/{vars.yml, vault.yml.example}  # vault.yml is local + gitignored
 │   └── staging/                       # skeleton, out of scope
 ├── playbooks/
 │   ├── deploy.yml                # Phase 2 (full stack)

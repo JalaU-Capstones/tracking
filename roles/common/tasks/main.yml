@@ -56,3 +56,19 @@
     - "{{ qatu_base_dir }}/compose"
     - "{{ qatu_base_dir }}/data"
   tags: [common, dirs]
+
+# Ubuntu 24.04+ enforces PEP 668 (externally-managed
+# environment), so system pip needs --break-system-packages.
+# Ubuntu 22.04 (pip 22.0.2) does not support that flag, so we
+# omit it there. This single task works on 22.04, 24.04, and
+# 26.04 without conditional apt packages.
+- name: Ensure Python Docker SDK for community.docker modules
+  ansible.builtin.pip:
+    name: docker
+    state: present
+    executable: pip3
+    extra_args: >-
+      {{ '--break-system-packages'
+         if (ansible_distribution_major_version | int) >= 24
+         else omit }}
+  tags: [common, python-docker-sdk]

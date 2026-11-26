@@ -33,10 +33,25 @@
       deb [arch={{ ansible_architecture | replace('x86_64', 'amd64') }}
       signed-by={{ docker_apt_keyring_path }}]
       https://download.docker.com/linux/ubuntu
-      {{ ansible_distribution_release }} stable
+      {{ docker_apt_distro_codename }} stable
     filename: docker
     state: present
   when: docker_install_enabled | bool
+  tags: [docker, apt]
+
+- name: Note Docker apt codename override in effect
+  ansible.builtin.debug:
+    msg: >-
+      Docker apt repository will use codename
+      '{{ docker_apt_distro_codename }}' on Ubuntu
+      '{{ ansible_distribution_release }}'
+      ({{ ansible_distribution_version }}). Remove the
+      docker_apt_distro_codename override from group_vars
+      when Docker publishes the '{{ ansible_distribution_release }}'
+      codename.
+  when:
+    - docker_install_enabled | bool
+    - docker_apt_distro_codename != ansible_distribution_release
   tags: [docker, apt]
 
 - name: Install Docker Engine packages

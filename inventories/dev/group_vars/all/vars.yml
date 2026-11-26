@@ -4,7 +4,7 @@
 # See vault.yml.example for the secret key names.
 
 # Server access (confirmed for Qatu dev deployment)
-target_internal_ip: "10.27.5.254"
+target_internal_ip: "10.27.5.146"
 target_ssh_user: "huancar"
 
 # University bastion (fixed)
@@ -61,3 +61,10 @@ cert_privkey_path: "{{ certs_dir }}/privkey.pem"
 
 # Public hostname (fixed by university)
 public_hostname: "codigorotosa.devops.jala.edu"
+
+# Ubuntu 26.04's codename is not yet in Docker's apt repository
+# (which currently publishes noble for 24.04). Use noble as the
+# Docker repo codename on newer Ubuntu releases. Docker CE
+# binaries are compatible across Ubuntu minor+1 releases. Remove
+# this override when Docker publishes the 26.04 codename.
+docker_apt_distro_codename: "noble"
