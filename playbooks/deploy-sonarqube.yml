@@ -1,0 +1,54 @@
+---
+# Phase 1: Deploy SonarQube infrastructure.
+#
+# Deploys ONLY the infrastructure roles needed to bring
+# SonarQube online: common -> docker -> reverse-proxy ->
+# sonarqube.
+#
+# Why a separate playbook?
+#   The full-stack playbooks/deploy.yml pulls qatu-api and
+#   qatu-client images from the private GitLab Container
+#   Registry. Those tags (api:latest = v2.1.0, client:latest
+#   = v2.0.0) are NOT YET PUBLISHED until the backend and
+#   frontend release tickets are completed. SonarQube has no
+#   such dependency: all of its images live on Docker Hub and
+#   are pulled from a public registry.
+#
+#   SonarQube must be ONLINE before those release tickets push
+#   their v* tags so that the tag pipelines can reach
+#   SONAR_HOST_URL and pass the "Qatu Way" quality gate.
+#   This playbook breaks that deadlock.
+#
+# After Phase 1:
+#   1. Complete the one-time SonarQube web UI setup documented
+#      in the README (admin password rotation, projects, gate,
+#      tokens).
+#   2. Hand the SONAR_HOST_URL and SONAR_TOKEN values to the
+#      backend and frontend owners (Gabriel, Agustin).
+#
+# Then, once api:latest (v2.1.0) and client:latest (v2.0.0)
+# are in the registry, run the full playbook:
+#   ansible-playbook -i inventories/dev/hosts.yml \
+#     playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu
+# The first 4 roles will report changed=0 (idempotent), so
+# Phase 2 is additive, not destructive.
+#
+# Run Phase 1 from the repo root:
+#   export USER_KEY_PATH="$HOME/.ssh/<target-user-key>"
+#   ansible-playbook -i inventories/dev/hosts.yml \
+#     playbooks/deploy-sonarqube.yml \
+#     --vault-password-file ~/.vault-pass-qatu
+
+- name: Deploy SonarQube infrastructure (Phase 1)
+  hosts: qatu_servers
+  gather_facts: true
+  become: true
+  roles:
+    - role: common
+      tags: [common]
+    - role: docker
+      tags: [docker]
+    - role: reverse-proxy
+      tags: [reverse-proxy]
+    - role: sonarqube
+      tags: [sonarqube]

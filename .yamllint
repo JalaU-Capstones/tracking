@@ -6,13 +6,7 @@
 # and must comply with these rules.
 extends: default
 
-# .gitlab-ci.yml is temporarily ignored because Stage 7.2 is
-# forbidden to modify it. Stage 7.7 (CI extension) will edit
-# .gitlab-ci.yml, fix its yamllint issues, and REMOVE this
-# ignore entry as part of that commit. This is a documented
-# deferral, not a permanent exemption.
 ignore: |
-  .gitlab-ci.yml
   inventory/
   playbooks/ci-mock.yml
   playbooks/install-docker.yml

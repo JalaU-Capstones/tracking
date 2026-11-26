@@ -10,6 +10,7 @@ university dev server.
 - [Prerequisites](#prerequisites)
 - [Bastion access and operator workstation setup](#bastion-access-and-operator-workstation-setup)
 - [Vault setup (first time only)](#vault-setup-first-time-only)
+- [Pre-deployment verification checklist](#pre-deployment-verification-checklist)
 - [Deploy](#deploy)
 - [Verify](#verify)
 - [Idempotency proof](#idempotency-proof)
@@ -162,9 +163,170 @@ group level) over a Personal Access Token. Set:
 
 ---
 
+## Pre-deployment verification checklist
+
+Run ALL of these checks from the operator workstation BEFORE
+running any ansible-playbook. Each failure has a specific
+fix in the Troubleshooting section below.
+
+### 1. Bastion reachability
+
+```bash
+ssh -i ~/.ssh/qatu-bastion spanish-c@devops.jala.edu "echo OK"
+```
+
+Expected: `OK`. If this times out, the university VPN or
+firewall is blocking outbound port 22 to `devops.jala.edu`.
+
+### 2. ProxyJump to target
+
+```bash
+ssh qatu-dev "hostname && whoami"
+```
+
+Expected: the dev server hostname, then `huancar`. If this
+fails but step 1 succeeded, check `~/.ssh/config` for the
+`qatu-dev` host entry (see Bastion access section above).
+
+### 3. Passwordless sudo
+
+```bash
+ssh qatu-dev "sudo -n true && echo SUDO_OK"
+```
+
+Expected: `SUDO_OK`. If this fails, the university did not
+provision passwordless sudo for `huancar` — request it before
+proceeding.
+
+### 4. Target OS
+
+```bash
+ssh qatu-dev "lsb_release -ds"
+```
+
+Expected: `Ubuntu 22.04 LTS` or `Ubuntu 24.04 LTS`. Other
+versions are not supported by the roles' platform list.
+
+### 5. Target resource budget
+
+```bash
+ssh qatu-dev "free -h && nproc && df -h /"
+```
+
+Expected: at least 4 GB RAM (SonarQube JVM + Elasticsearch
+need ~2 GB alone), at least 2 CPUs, at least 20 GB free on `/`.
+If RAM is under 4 GB, SonarQube may OOM-kill during startup.
+
+### 6. Firewall ingress (informational)
+
+```bash
+# From your workstation:
+curl -sI http://10.27.5.254 | head -1
+```
+
+Before deployment, this will time out (nginx not installed
+yet). After Phase 1, this MUST return `301 Moved Permanently`
+(or `HTTP/1.1 200` for the 80 to 443 upgrade path). If it still
+times out after Phase 1, university firewall is blocking
+inbound 80/443 — escalate to the instructor.
+
+### 7. Registry token (Phase 2 only)
+
+```bash
+echo "$vault_registry_token" | \
+  docker login registry.gitlab.com \
+    --username "$vault_registry_username" \
+    --password-stdin
+```
+
+Run from your workstation (not the server). Expected:
+`Login Succeeded`. If it fails, the token is expired or lacks
+`read_registry` scope — regenerate it in GitLab.
+
+### 8. Vault readable
+
+```bash
+ansible-vault view \
+  inventories/dev/group_vars/all/vault.yml \
+  --vault-password-file ~/.vault-pass-qatu | head -3
+```
+
+Expected: the first three lines of the decrypted vault. If
+this fails, the vault password is wrong or the file is not
+encrypted (`$ANSIBLE_VAULT;1.1;AES256` must be line 1).
+
+---
+
 ## Deploy
 
-From the repository root, with `USER_KEY_PATH` exported:
+Deployment is split into two phases because the qatu-api and
+qatu-client container images are not published until the
+backend (v2.1.0) and frontend (v2.0.0) release tickets are
+completed. SonarQube has no such dependency and MUST be
+online first so that the release tag pipelines can pass the
+"Qatu Way" quality gate.
+
+### Phase 1 — Deploy SonarQube (run first, today)
+
+```bash
+export USER_KEY_PATH="$HOME/.ssh/qatu-target"
+ansible-playbook \
+  -i inventories/dev/hosts.yml \
+  playbooks/deploy-sonarqube.yml \
+  --vault-password-file ~/.vault-pass-qatu
+```
+
+Runs four roles in order:
+
+1. `common` — apt cache, base packages, `qatu` user/group,
+   `/opt/qatu` tree.
+2. `docker` — Docker Engine + Compose v2 via apt (never snap),
+   private registry login (if vault keys are populated).
+3. `reverse-proxy` — `qatu-edge` network, TLS certs,
+   `qatu-lb` nginx on host ports 80/443.
+4. `sonarqube` — SonarQube 10.7-community + dedicated
+   Postgres on `qatu-sonarqube-net`, served under `/sonar/`.
+
+All four roles use Docker Hub images only. No private
+registry pull. Safe to run today.
+
+### After Phase 1 — one-time SonarQube setup (operator)
+
+Browse to `https://codigorotosa.devops.jala.edu/sonar/` and
+complete:
+
+1. Log in as `admin` / `admin`, rotate the password.
+2. Create local projects `qatu-api` and `qatu-client`
+   (Branch: main).
+3. Create Quality Gate "Qatu Way" with the 7 conditions
+   (list in the "Pre-provisioned operator actions" subsection
+   below).
+4. Set "Qatu Way" as the default gate.
+5. Generate an analysis token for each project.
+6. Store in each GitLab project's CI/CD variables:
+   - `SONAR_HOST_URL=https://codigorotosa.devops.jala.edu/sonar/`
+   - `SONAR_TOKEN=<token>` (masked, protected)
+7. Notify Gabriel and Agustin that SonarQube is ready.
+
+### Phase 2 — Deploy the full application stack (after release tickets)
+
+Prerequisite: `api:latest` (= v2.1.0) and `client:latest`
+(= v2.0.0) must exist in `registry.gitlab.com/.../grupo-2`.
+Verify:
+
+```bash
+docker manifest inspect \
+  registry.gitlab.com/jala-university1/cohort-5/es.cssd-245.ga.t2.26.m2/sd/group-b/grupo-2/api:latest \
+  > /dev/null && echo "api OK"
+docker manifest inspect \
+  registry.gitlab.com/jala-university1/cohort-5/es.cssd-245.ga.t2.26.m2/sd/group-b/grupo-2/client:latest \
+  > /dev/null && echo "client OK"
+```
+
+Both must print OK. If not, wait for the release tickets to
+complete their tag pipelines.
+
+Then run the full playbook:
 
 ```bash
 ansible-playbook \
@@ -173,29 +335,12 @@ ansible-playbook \
   --vault-password-file ~/.vault-pass-qatu
 ```
 
-Roles execute in order:
+Runs all 7 roles: `common`, `docker`, `reverse-proxy`,
+`sonarqube`, `qatu-rabbitmq`, `qatu-api`, `qatu-client`.
 
-1. `common` — apt cache, base packages, `qatu` user/group,
-   `/opt/qatu` tree
-2. `docker` — Docker Engine + Compose v2 via apt (never snap),
-   registry login
-3. `reverse-proxy` — `qatu-edge` network, TLS certs, lb nginx on
-   80/443
-4. `sonarqube` — SonarQube + dedicated Postgres on
-   `qatu-sonarqube-net`
-5. `qatu-rabbitmq` — internal broker on `qatu-backend`
-6. `qatu-api` — `/opt/qatu/.env` from vault, `qatu-net`, migrations
-7. `qatu-client` — SPA on `qatu-edge` + `qatu-net`
-
-### Deploy a single role (targeted)
-
-```bash
-ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu --tags qatu-api
-```
-
-Tagged runs assume the network-owning roles have run at least once.
-On a fresh server, run the full playbook.
+Phase 2 is ADDITIVE: the first 4 roles will report
+`changed=0` (they are idempotent). No rollback or teardown of
+Phase 1 is needed.
 
 ### Pre-provisioned operator actions
 
@@ -224,6 +369,18 @@ After the first deploy, log into SonarQube to complete setup:
 The playbook's `uri` pre-flight at the top of the SonarQube role
 will fail with operator instructions if the gate does not exist
 yet — that is by design.
+
+### Targeted deploy (single role)
+
+```bash
+ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
+  --vault-password-file ~/.vault-pass-qatu --tags qatu-api
+```
+
+Tagged runs assume the network-owning roles (reverse-proxy
+creates `qatu-edge`, qatu-rabbitmq creates `qatu-backend`,
+qatu-api creates `qatu-net`) have run at least once. On a
+fresh server, run Phase 1 first, then Phase 2.
 
 ---
 
@@ -353,6 +510,10 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | SonarQube pre-flight fails with "gate not found" | Manual provisioning not completed | Follow the "Pre-provisioned operator actions" section |
 | `qatu-api` fails health check | Migrations still running or DB unreachable | `ssh qatu-dev "docker logs qatu-api --tail 100"` |
 | Idempotency run reports `changed > 0` | Usually a template diff | Inspect the specific task's `changed` output; fix the template |
+| `docker manifest inspect` on api:latest returns `manifest unknown` | Phase 2 attempted before the backend release ticket completed | Wait for v2.1.0 tag pipeline to complete; verify in GitLab Container Registry UI |
+| SonarQube `/sonar/api/system/status` returns DOWN | Postgres backend unreachable or still starting | `ssh qatu-dev "docker logs qatu-sonarqube-db --tail 50"` and `ssh qatu-dev "docker logs qatu-sonarqube --tail 50"` |
+| Phase 1 reports `Unable to find image 'qatu-client' locally` | deploy-sonarqube.yml was run but somehow included qatu-client (operator error or wrong playbook) | Confirm the command used `playbooks/deploy-sonarqube.yml`, not `playbooks/deploy.yml` |
+| Second Phase 1 run reports `changed > 0` for `docker` role | `docker_login` reauthorized (token changed) | Expected only when the vault token was rotated; otherwise inspect `docker config` on target |
 
 ---
 
@@ -373,10 +534,11 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 │   │   └── group_vars/all/{vars.yml, vault.yml.example}
 │   └── staging/                       # skeleton, out of scope
 ├── playbooks/
-│   ├── deploy.yml                     # the 7-role orchestrator
-│   ├── ci-mock.yml                    # Lab W4
-│   ├── install-docker.yml             # Lab W4
-│   └── postgres-sonarqube.yml         # Lab W4
+│   ├── deploy.yml                # Phase 2 (full stack)
+│   ├── deploy-sonarqube.yml      # Phase 1 (SonarQube only)
+│   ├── ci-mock.yml               # Lab W4
+│   ├── install-docker.yml        # Lab W4
+│   └── postgres-sonarqube.yml   # Lab W4
 ├── roles/                             # 7 roles (see Deploy)
 ├── scripts/                           # operator helpers (empty for now)
 ├── inventory/                         # Lab W4 (frozen)
