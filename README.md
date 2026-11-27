@@ -568,6 +568,8 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | `dig +short codigorotosa.devops.jala.edu` returns nothing | University DNS not configured | Contact the instructor. Phase 1 still runs; SonarQube runners in Phase 2 will fail until DNS resolves. |
 | `ansible-vault view` fails with "Decryption failed" | Wrong vault password or file corrupted | Confirm `~/.vault-pass-qatu` is the same file used when encrypting. Re-create from password manager backup. |
 | `ansible-playbook --syntax-check` fails with "the role 'X' was not found" in CI | GitLab CI world-writable directory causes Ansible to ignore `ansible.cfg` | Ensure `ANSIBLE_CONFIG` is set in `.gitlab-ci.yml` |
+| `qatu-lb` status is `(unhealthy)` | Healthcheck hit `/` which proxied to missing `qatu-client` in Phase 1 | Fixed in Stage 7.10: healthcheck now hits `/health` (dedicated 200 endpoint). |
+| Gateway returns 502 Bad Gateway on `/sonar` | University gateway cannot reach port 80, or `/sonar` (no trailing slash) fell through to `location /` | Fixed in Stage 7.10: Nginx now listens on both 80 and 443; `location = /sonar` redirects to `/sonar/`; `/health` endpoint confirmed before deploy. |
 
 ---
 

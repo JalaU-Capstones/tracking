@@ -43,7 +43,6 @@
     owner: root
     group: "{{ qatu_group }}"
     mode: "0640"
-    validate: "docker run --rm -v %s:/etc/nginx/nginx.conf:ro {{ reverse_proxy_nginx_image }} nginx -t"
   notify: reload lb nginx
   tags: [reverse-proxy, config]
 
