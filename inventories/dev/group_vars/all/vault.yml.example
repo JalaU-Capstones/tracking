@@ -39,7 +39,3 @@ vault_registry_token: "REPLACE"
 # SonarQube database password (used by the dedicated
 # qatu-sonarqube-db container).
 vault_sonarqube_db_password: "REPLACE"
-
-# University-provided TLS certificate (PEM content)
-vault_fullchain_pem: "REPLACE_WITH_PEM_BLOCK"
-vault_privkey_pem: "REPLACE_WITH_PEM_BLOCK"

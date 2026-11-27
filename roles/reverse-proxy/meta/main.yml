@@ -5,8 +5,8 @@ galaxy_info:
   author: "Grupo 2 CodigoRotosos"
   description: >-
     Team-managed containerized nginx lb on the qatu-edge network:
-    TLS termination, HTTP to HTTPS 301 redirect, HSTS, path
-    routing to /sonar (sonarqube) and /v1 and / (client).
+    TLS termination at university gateway; lb listens on HTTP port 80
+    and routes /sonar (sonarqube) and /v1 and / (client).
     Owns the qatu-edge external network.
   license: MIT
   min_ansible_version: "2.15"

@@ -40,7 +40,7 @@ Server:
   overridden to noble for 26.04 — see `docker_apt_distro_codename`
   in `inventories/dev/group_vars/all/vars.yml`)
 - The provisioning user (`huancar`) has passwordless sudo
-- Inbound TCP 80 and 443 open to the university network
+- Inbound TCP 80 open from the university gateway (TLS termination on port 443 is handled externally by the university gateway)
 
 ---
 
@@ -117,7 +117,7 @@ Add this to `~/.bashrc` (or `~/.zshrc`) if you run Ansible often.
 ## Vault setup (first time only)
 
 Server secrets (Supabase keys, JWT secret, database URL, RabbitMQ
-password, SonarQube DB password, registry credentials, TLS cert)
+password, SonarQube DB password, registry credentials)
 live in an encrypted `ansible-vault` file at
 `inventories/dev/group_vars/all/vault.yml`.
 
@@ -237,15 +237,13 @@ From your workstation:
 ```bash
 curl -sI --connect-timeout 3 --max-time 5 \
   http://10.27.5.146 | head -1
-curl -sI --connect-timeout 3 --max-time 5 \
-  https://10.27.5.146 | head -1
 ```
 
-Before Phase 1, both will time out (nginx not installed yet).
-After Phase 1, `http://` should return `301 Moved Permanently` and
-`https://` should return `HTTP 200` (or a self-signed warning in
-curl — add `-k`). If both still time out after Phase 1, the
-university firewall is blocking inbound 80/443 — escalate to
+Before Phase 1, this will time out (nginx not installed yet).
+After Phase 1, `http://10.27.5.146` should return an HTTP response
+from `qatu-lb` on port 80 (TLS termination is handled externally by
+the university gateway). If it still times out after Phase 1, the
+university firewall is blocking inbound port 80 — escalate to
 the instructor.
 
 ### 7. Registry token (Phase 2 only)
@@ -286,13 +284,7 @@ Expected: `0`. If any `REPLACE` remains, edit the vault
 
 Minimum required for Phase 1:
 
-- `vault_fullchain_pem` (university TLS certificate, full chain)
-- `vault_privkey_pem` (university TLS private key)
 - `vault_sonarqube_db_password`
-
-If you do not yet have the TLS certificate files from the
-university, Phase 1 is blocked. Contact the instructor to
-obtain them.
 
 Full Phase 2 additionally needs:
 
@@ -336,8 +328,8 @@ Runs four roles in order:
    `/opt/qatu` tree.
 2. `docker` — Docker Engine + Compose v2 via apt (never snap),
    private registry login (if vault keys are populated).
-3. `reverse-proxy` — `qatu-edge` network, TLS certs,
-   `qatu-lb` nginx on host ports 80/443.
+3. `reverse-proxy` — `qatu-edge` network, `qatu-lb` nginx on host
+   port 80 (TLS handled by university gateway).
 4. `sonarqube` — SonarQube 10.7-community + dedicated
    Postgres on `qatu-sonarqube-net`, served under `/sonar/`.
 
@@ -460,12 +452,15 @@ Expected running containers (all `Up`):
 
 ### Public endpoints
 
+Public traffic hits the university gateway over HTTPS, which
+terminates TLS and forwards plain HTTP on port 80 to `qatu-lb`:
+
 ```bash
-# HTTP -> HTTPS 301
+# HTTP -> HTTPS 301 (handled by the university gateway)
 curl -sI http://codigorotosa.devops.jala.edu | head -3
 # Expect: HTTP/1.1 301 Moved Permanently, Location: https://...
 
-# TLS handshake (university CA — no -k needed)
+# TLS handshake (university gateway — no -k needed)
 curl -sI https://codigorotosa.devops.jala.edu/ | head -3
 
 # SonarQube system status
@@ -559,7 +554,6 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | `Permission denied (publickey)` on `qatu-dev` | Wrong target key or env var unset | Confirm `USER_KEY_PATH` and `ssh-add -l` |
 | `docker pull` fails with `denied` on registry.gitlab.com | Registry credentials missing or expired | Update `vault_registry_token` and re-run `--tags registry-login` |
 | `lb` serves 502 on `/` immediately after deploy | `qatu-client` not yet started | Wait 30–60s; resolver picks up the new container |
-| `lb` container does not start | TLS cert invalid | Inspect `docker logs qatu-lb`; verify certs at `/opt/qatu/certs/` |
 | SonarQube status `DOWN` / container restarts | DB unreachable or `vm.max_map_count` too low | `sudo sysctl -w vm.max_map_count=262144` and check `docker logs qatu-sonarqube-db` |
 | SonarQube pre-flight fails with "gate not found" | Manual provisioning not completed | Follow the "Pre-provisioned operator actions" section |
 | `qatu-api` fails health check | Migrations still running or DB unreachable | `ssh qatu-dev "docker logs qatu-api --tail 100"` |
@@ -573,6 +567,7 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | Docker apt repo 404 (missing distro entry for 26.04) | Docker has not published a repo for 26.04's codename | `docker_apt_distro_codename` is already overridden to `noble` in `vars.yml`; the warn task confirms it is in effect. Remove the override once Docker adds 26.04. |
 | `dig +short codigorotosa.devops.jala.edu` returns nothing | University DNS not configured | Contact the instructor. Phase 1 still runs; SonarQube runners in Phase 2 will fail until DNS resolves. |
 | `ansible-vault view` fails with "Decryption failed" | Wrong vault password or file corrupted | Confirm `~/.vault-pass-qatu` is the same file used when encrypting. Re-create from password manager backup. |
+| `ansible-playbook --syntax-check` fails with "the role 'X' was not found" in CI | GitLab CI world-writable directory causes Ansible to ignore `ansible.cfg` | Ensure `ANSIBLE_CONFIG` is set in `.gitlab-ci.yml` |
 
 ---
 

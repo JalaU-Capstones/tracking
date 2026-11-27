@@ -46,7 +46,6 @@ qatu_backend_network: "qatu-backend"
 # Reverse proxy
 lb_container_name: "qatu-lb"
 lb_http_port: 80
-lb_https_port: 443
 
 # Client and API container names + internal ports (used by
 # the lb nginx template and by Stage 7.5 roles).
@@ -54,10 +53,6 @@ client_container_name: "qatu-client"
 client_internal_port: 8080
 api_container_name: "qatu-api"
 api_internal_port: 3000
-
-certs_dir: "{{ qatu_base_dir }}/certs"
-cert_fullchain_path: "{{ certs_dir }}/fullchain.pem"
-cert_privkey_path: "{{ certs_dir }}/privkey.pem"
 
 # Public hostname (fixed by university)
 public_hostname: "codigorotosa.devops.jala.edu"

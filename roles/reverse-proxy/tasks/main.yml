@@ -4,12 +4,8 @@
     that:
       - qatu_base_dir is defined
       - qatu_group is defined
-      - certs_dir is defined
-      - cert_fullchain_path is defined
-      - cert_privkey_path is defined
       - lb_container_name is defined
       - lb_http_port is defined
-      - lb_https_port is defined
       - qatu_edge_network is defined
       - public_hostname is defined
       - client_container_name is defined
@@ -22,22 +18,6 @@
       inventories/<env>/group_vars/all/vars.yml. Load the
       inventory or run with -e.
     quiet: true
-  tags: [reverse-proxy, preflight]
-
-- name: Require TLS certificate secrets from vault
-  ansible.builtin.assert:
-    that:
-      - vault_fullchain_pem is defined
-      - vault_privkey_pem is defined
-      - vault_fullchain_pem | length > 100
-      - vault_privkey_pem | length > 100
-    fail_msg: >-
-      vault_fullchain_pem and vault_privkey_pem must be
-      defined (non-placeholder PEM content) in the encrypted
-      vault. See inventories/<env>/group_vars/all/
-      vault.yml.example.
-    quiet: true
-  no_log: true
   tags: [reverse-proxy, preflight]
 
 - name: Create qatu-edge external network
@@ -55,26 +35,6 @@
     group: "{{ qatu_group }}"
     mode: "0750"
   tags: [reverse-proxy, dirs]
-
-- name: Place TLS certificate chain
-  ansible.builtin.copy:
-    content: "{{ vault_fullchain_pem | trim }}\n"
-    dest: "{{ cert_fullchain_path }}"
-    owner: root
-    group: "{{ qatu_group }}"
-    mode: "0640"
-  no_log: true
-  tags: [reverse-proxy, certs]
-
-- name: Place TLS private key
-  ansible.builtin.copy:
-    content: "{{ vault_privkey_pem | trim }}\n"
-    dest: "{{ cert_privkey_path }}"
-    owner: root
-    group: "{{ qatu_group }}"
-    mode: "0640"
-  no_log: true
-  tags: [reverse-proxy, certs]
 
 - name: Render lb nginx configuration
   ansible.builtin.template:
