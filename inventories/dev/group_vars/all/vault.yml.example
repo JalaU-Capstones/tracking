@@ -23,6 +23,13 @@ vault_supabase_service_role_key: "REPLACE"
 vault_supabase_storage_bucket: "avatars"
 vault_supabase_storage_public_url: "REPLACE"
 
+# Google OAuth
+vault_google_client_id: "REPLACE"
+vault_google_client_secret: "REPLACE"
+
+# Public App URL (optional, leave blank for now)
+vault_public_app_url: ""
+
 # RabbitMQ credentials
 vault_rabbitmq_default_user: "qatu"
 vault_rabbitmq_default_pass: "REPLACE"

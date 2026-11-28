@@ -293,8 +293,12 @@ Full Phase 2 additionally needs:
 - `vault_supabase_url`, `vault_supabase_anon_key`,
   `vault_supabase_service_role_key`,
   `vault_supabase_storage_public_url`
+- `vault_google_client_id`, `vault_google_client_secret`
+- `vault_public_app_url` (optional, leave blank if unused)
 - `vault_rabbitmq_default_user`, `vault_rabbitmq_default_pass`
 - `vault_registry_username`, `vault_registry_token`
+
+> **Note:** Before running Phase 2, ensure that all variables from `api/.env.example` and `client/.env.example` are fully populated in your `vault.yml`.
 
 ---
 
@@ -366,6 +370,9 @@ complete:
 
 Prerequisite: `api:latest` (= v2.1.0) and `client:latest`
 (= v2.0.0) must exist in `registry.gitlab.com/.../grupo-2`.
+
+> **Client CI requirement:** `VITE_API_BASE_URL` must be set in the Client GitLab CI/CD variables to `https://devapi-codigorotosa.devops.jala.edu/v1` (or `https://api-codigorotosa.devops.jala.edu/v1` for prod) so the static frontend build points to the correct API.
+
 Verify:
 
 ```bash
@@ -600,7 +607,9 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 │   ├── dev/
 │   │   ├── hosts.yml
 │   │   └── group_vars/all/{vars.yml, vault.yml.example}  # vault.yml is local + gitignored
-│   └── staging/                       # skeleton, out of scope
+│   └── prod/
+│       ├── hosts.yml                  # 10.27.5.166
+│       └── group_vars/all/{vars.yml, vault.yml.example}
 ├── playbooks/
 │   ├── deploy.yml                # Phase 2 (full stack)
 │   ├── deploy-sonarqube.yml      # Phase 1 (SonarQube only)
