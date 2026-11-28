@@ -1,0 +1,32 @@
+# Render by roles/qatu-rabbitmq/tasks/main.yml.
+# Internal broker only. No host ports; admin access via SSH
+# tunnel per ADR-018 / ADR-027.
+
+services:
+  rabbitmq:
+    image: {{ rabbitmq_image }}
+    container_name: {{ rabbitmq_container_name }}
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: "{{ vault_rabbitmq_default_user }}"
+      RABBITMQ_DEFAULT_PASS: "{{ vault_rabbitmq_default_pass }}"
+    expose:
+      - "5672"
+      - "15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - {{ qatu_backend_network }}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+networks:
+  {{ qatu_backend_network }}:
+    external: true
+
+volumes:
+  rabbitmq_data:

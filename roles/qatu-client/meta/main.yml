@@ -1,0 +1,20 @@
+---
+galaxy_info:
+  role_name: qatu_client
+  namespace: qatu
+  author: "Grupo 2 CodigoRotosos"
+  description: >-
+    Qatu client SPA container: served via nginx on qatu-edge
+    (behind lb), proxying /v1/* to qatu-api across qatu-net.
+    No host port; lb is the only public entry point.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - qatu
+    - client
+dependencies: []

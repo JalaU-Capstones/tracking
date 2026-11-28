@@ -1,0 +1,48 @@
+---
+- name: Require environment-scoped variables from inventory
+  ansible.builtin.assert:
+    that:
+      - qatu_base_dir is defined
+      - qatu_group is defined
+      - qatu_edge_network is defined
+      - qatu_net_network is defined
+      - client_image is defined
+      - client_container_name is defined
+      - client_internal_port is defined
+    fail_msg: >-
+      roles/qatu-client requires inventory variables from
+      inventories/<env>/group_vars/all/vars.yml.
+    quiet: true
+  tags: [qatu-client, preflight]
+
+- name: Ensure qatu-client config directory exists
+  ansible.builtin.file:
+    path: "{{ qatu_client_config_dir }}"
+    state: directory
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0750"
+  tags: [qatu-client, dirs]
+
+- name: Render qatu-client compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ qatu_client_config_dir }}/docker-compose.yml"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+  tags: [qatu-client, config]
+
+- name: Pull qatu-client image
+  community.docker.docker_image:
+    name: "{{ client_image }}"
+    source: pull
+    state: present
+  tags: [qatu-client, image]
+
+- name: Start qatu-client compose stack
+  community.docker.docker_compose_v2:
+    project_src: "{{ qatu_client_config_dir }}"
+    state: present
+    pull: never
+  tags: [qatu-client, compose]

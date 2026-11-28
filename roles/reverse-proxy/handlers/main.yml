@@ -1,0 +1,6 @@
+---
+- name: Reload lb nginx
+  community.docker.docker_container_exec:
+    container: "{{ lb_container_name }}"
+    command: nginx -s reload
+  listen: reload lb nginx

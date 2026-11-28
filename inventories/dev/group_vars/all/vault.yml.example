@@ -1,0 +1,41 @@
+---
+# DO NOT COMMIT PLAINTEXT SECRETS.
+#
+# Copy this file to vault.yml in the same directory, fill in
+# the values, then encrypt:
+#
+#   ansible-vault encrypt inventories/dev/group_vars/all/vault.yml \
+#     --vault-password-file ~/.vault-pass-qatu
+#
+# Then commit the encrypted vault.yml.
+#
+# To edit later:
+#
+#   ansible-vault edit inventories/dev/group_vars/all/vault.yml \
+#     --vault-password-file ~/.vault-pass-qatu
+
+# Backend application secrets (from Supabase project + local config)
+vault_qatu_jwt_secret: "REPLACE"
+vault_database_url: "REPLACE"
+vault_supabase_url: "REPLACE"
+vault_supabase_anon_key: "REPLACE"
+vault_supabase_service_role_key: "REPLACE"
+vault_supabase_storage_bucket: "avatars"
+vault_supabase_storage_public_url: "REPLACE"
+
+# RabbitMQ credentials
+vault_rabbitmq_default_user: "qatu"
+vault_rabbitmq_default_pass: "REPLACE"
+
+# GitLab Container Registry credentials.
+# Recommend a Deploy Token with read_registry scope (project
+# or group level) over a Personal Access Token.
+# Username for a Deploy Token is like
+#   gitlab+deploy-token-<N>
+# Username for a PAT is your GitLab username.
+vault_registry_username: "REPLACE"
+vault_registry_token: "REPLACE"
+
+# SonarQube database password (used by the dedicated
+# qatu-sonarqube-db container).
+vault_sonarqube_db_password: "REPLACE"

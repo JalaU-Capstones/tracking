@@ -1,0 +1,142 @@
+---
+- name: Refuse anything other than apt on Ubuntu
+  ansible.builtin.assert:
+    that:
+      - ansible_pkg_mgr == "apt"
+      - ansible_distribution == "Ubuntu"
+    fail_msg: >-
+      Docker Engine is installed with apt on Ubuntu Server,
+      not snap.
+    quiet: true
+  when: docker_install_enabled | bool
+  tags: [docker, preflight]
+
+- name: Ensure Docker apt keyring directory exists
+  ansible.builtin.file:
+    path: "{{ docker_apt_keyring_path | dirname }}"
+    state: directory
+    mode: "0755"
+  when: docker_install_enabled | bool
+  tags: [docker, apt]
+
+- name: Download Docker apt signing key
+  ansible.builtin.get_url:
+    url: "{{ docker_apt_key_url }}"
+    dest: "{{ docker_apt_keyring_path }}"
+    mode: "0644"
+  when: docker_install_enabled | bool
+  tags: [docker, apt]
+
+- name: Add Docker apt repository
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [arch={{ ansible_architecture | replace('x86_64', 'amd64') }}
+      signed-by={{ docker_apt_keyring_path }}]
+      https://download.docker.com/linux/ubuntu
+      {{ docker_apt_distro_codename }} stable
+    filename: docker
+    state: present
+  when: docker_install_enabled | bool
+  tags: [docker, apt]
+
+- name: Note Docker apt codename override in effect
+  ansible.builtin.debug:
+    msg: >-
+      Docker apt repository will use codename
+      '{{ docker_apt_distro_codename }}' on Ubuntu
+      '{{ ansible_distribution_release }}'
+      ({{ ansible_distribution_version }}). Remove the
+      docker_apt_distro_codename override from group_vars
+      when Docker publishes the '{{ ansible_distribution_release }}'
+      codename.
+  when:
+    - docker_install_enabled | bool
+    - docker_apt_distro_codename != ansible_distribution_release
+  tags: [docker, apt]
+
+- name: Install Docker Engine packages
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    update_cache: true
+  when: docker_install_enabled | bool
+  tags: [docker, packages]
+
+- name: Enable and start Docker daemon
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+  when: docker_install_enabled | bool
+  tags: [docker, service]
+
+- name: Add provisioning user to docker group
+  ansible.builtin.user:
+    name: "{{ ansible_user }}"
+    groups: docker
+    append: true
+  when: docker_install_enabled | bool
+  tags: [docker, group]
+
+# Skips automatically when the vault keys are undefined, empty,
+# or equal to the placeholder "REPLACE". This makes public-only
+# runs (reverse-proxy nginx image, sonarqube/postgres Docker Hub
+# images) fully functional without registry credentials.
+#
+# reauthorize: false keeps the task idempotent (a second
+# consecutive playbook run reports changed=0 for this task). To
+# force re-authentication after a token rotation, the operator
+# runs one of:
+#   -e registry_reauthorize=true   (override below if desired)
+#   OR
+#   docker logout registry.gitlab.com  on the target
+#   OR
+#   rm /root/.docker/config.json       on the target
+# For the lab, the simplest rotation path is to delete the
+# config file and re-run the docker role:
+#   ansible-playbook playbooks/deploy.yml --tags registry-login
+#
+# Recommendation: Use a GitLab Deploy Token (read_registry scope)
+# over a Personal Access Token. Deploy Tokens are scoped to a
+# group/project and do not grant access to other GitLab resources.
+- name: Log in to the private GitLab Container Registry
+  community.docker.docker_login:
+    registry: "{{ registry_host }}"
+    username: "{{ vault_registry_username }}"
+    password: "{{ vault_registry_token }}"
+    reauthorize: false
+  no_log: true
+  when:
+    - docker_install_enabled | bool
+    - vault_registry_username is defined
+    - vault_registry_token is defined
+    - vault_registry_username | length > 0
+    - vault_registry_token | length > 0
+    - vault_registry_username != 'REPLACE'
+    - vault_registry_token != 'REPLACE'
+  tags: [docker, registry-login]
+
+- name: Ensure .docker directory exists for provisioner user
+  ansible.builtin.file:
+    path: "~{{ ansible_user }}/.docker"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0700"
+  when:
+    - vault_registry_username is defined
+    - vault_registry_username != 'REPLACE'
+  tags: [docker, registry-login]
+
+- name: Copy Docker config to provisioner user
+  ansible.builtin.copy:
+    src: /root/.docker/config.json
+    dest: "~{{ ansible_user }}/.docker/config.json"
+    remote_src: true
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+  when:
+    - vault_registry_username is defined
+    - vault_registry_username != 'REPLACE'
+  tags: [docker, registry-login]

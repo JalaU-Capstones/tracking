@@ -1,0 +1,10 @@
+---
+# Role-private defaults only. Environment-scoped vars
+# (lb_container_name, lb_http_port, qatu_edge_network,
+# public_hostname, client_container_name, client_internal_port,
+# sonarqube_container_name, sonarqube_internal_port,
+# sonarqube_web_context) live in
+# inventories/<env>/group_vars/all/vars.yml.
+
+reverse_proxy_nginx_image: "nginx:1.29-alpine"
+reverse_proxy_config_dir: "{{ qatu_base_dir }}/lb"

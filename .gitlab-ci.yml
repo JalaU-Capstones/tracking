@@ -1,10 +1,18 @@
-# Ansible configuration management lint -> validate  -> run the mock playbook
-
+---
+# Ansible configuration management:
+#   lint -> validate -> mock-run
+#
+# Validates the 7 role-based deployment playbooks and preserves
+# the three Lab W4 playbooks (ci-mock, install-docker,
+# postgres-sonarqube) used as Lab W4 evidence.
 
 stages:
   - lint_playbook
   - validate_playbook
   - run_playbook
+
+variables:
+  ANSIBLE_CONFIG: "$CI_PROJECT_DIR/ansible.cfg"
 
 default:
   image: python:3.12-slim-bookworm
@@ -17,18 +25,39 @@ lint_playbook:
   stage: lint_playbook
   script:
     - ansible-lint playbooks
+    - ansible-lint roles
 
 validate_playbook:
   stage: validate_playbook
+  variables:
+    # Dummy value satisfies the
+    # lookup('env', 'USER_KEY_PATH') | mandatory guard in
+    # inventories/dev/hosts.yml. The file does not need to
+    # exist for --syntax-check / --list-tasks / --list-tags.
+    USER_KEY_PATH: /dev/null
   script:
+    # Lab W4 regression (unchanged behavior)
     - ansible-playbook playbooks/postgres-sonarqube.yml --syntax-check
     - ansible-playbook playbooks/install-docker.yml --syntax-check
     - ansible-playbook playbooks/ci-mock.yml --syntax-check
-    # --check without Docker: skip container tasks by pointing at the mock,
-    # and skip apt by disabling the Ubuntu install.
     - ansible-playbook playbooks/ci-mock.yml --check
-    - ansible-playbook playbooks/install-docker.yml --check -i inventory/ubuntu-check.ini -e docker_install_enabled=false
-    - ansible-playbook playbooks/postgres-sonarqube.yml --syntax-check
+    - >
+      ansible-playbook playbooks/install-docker.yml --check
+      -i inventory/ubuntu-check.ini
+      -e docker_install_enabled=false
+    # Stage 7.7: role-based deployment (Phase 1 + Phase 2)
+    - ansible-playbook playbooks/deploy.yml --syntax-check
+    - ansible-playbook playbooks/deploy-sonarqube.yml --syntax-check
+    - >
+      ansible-playbook playbooks/deploy.yml
+      -i inventories/dev/hosts.yml --syntax-check
+    - >
+      ansible-playbook playbooks/deploy-sonarqube.yml
+      -i inventories/dev/hosts.yml --syntax-check
+    - ansible-inventory -i inventories/dev/hosts.yml --list
+    - ansible-inventory -i inventories/staging/hosts.yml --list
+    - ansible-playbook playbooks/deploy.yml --list-tasks
+    - ansible-playbook playbooks/deploy-sonarqube.yml --list-tasks
 
 run_playbook:
   stage: run_playbook

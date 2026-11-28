@@ -1,0 +1,23 @@
+# Render by roles/reverse-proxy/tasks/main.yml.
+
+services:
+  lb:
+    image: {{ reverse_proxy_nginx_image }}
+    container_name: {{ lb_container_name }}
+    restart: unless-stopped
+    ports:
+      - "{{ client_host_port }}:{{ lb_http_port }}"
+    volumes:
+      - "{{ reverse_proxy_config_dir }}/nginx.conf:/etc/nginx/nginx.conf:ro"
+    networks:
+      - {{ qatu_edge_network }}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:{{ lb_http_port }}/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  {{ qatu_edge_network }}:
+    external: true

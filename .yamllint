@@ -1,0 +1,24 @@
+---
+# Existing Lab W4 files are ignored because the ticket forbids
+# touching them and they already contain line-length and
+# document-start violations. New role-based files
+# (roles/, playbooks/deploy.yml, inventories/) are NOT ignored
+# and must comply with these rules.
+extends: default
+
+ignore: |
+  inventory/
+  playbooks/ci-mock.yml
+  playbooks/install-docker.yml
+  playbooks/postgres-sonarqube.yml
+  screenshots/
+
+rules:
+  line-length:
+    max: 120
+  document-start:
+    present: true
+  comments:
+    min-spaces-from-content: 1
+  truthy:
+    allowed-values: ['true', 'false']

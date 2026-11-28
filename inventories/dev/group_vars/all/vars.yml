@@ -1,0 +1,69 @@
+---
+# Non-secret configuration for the Qatu dev environment.
+# Secrets live in group_vars/all/vault.yml (encrypted).
+# See vault.yml.example for the secret key names.
+
+# Server access (confirmed for Qatu dev deployment)
+target_internal_ip: "10.27.5.146"
+target_ssh_user: "huancar"
+
+# University bastion (fixed)
+bastion_host: "devops.jala.edu"
+bastion_user: "spanish-c"
+
+# Qatu base paths
+qatu_user: "qatu"
+qatu_base_dir: "/opt/qatu"
+qatu_group: "qatu"
+
+# Container registry
+registry_base: "registry.gitlab.com/jala-university1/cohort-5/es.cssd-245.ga.t2.26.m2/sd/group-b/grupo-2"
+# Docker registry HOST (docker_login needs just the host;
+# registry_base includes the org path).
+registry_host: "registry.gitlab.com"
+api_image: "{{ registry_base }}/api:latest"
+api_image_version: "v2.1.0"
+client_image: "{{ registry_base }}/client:latest"
+client_image_version: "v2.0.0"
+
+# SonarQube (per ADR-027 + ADR-028)
+sonarqube_image: "sonarqube:10.7-community"
+sonarqube_internal_port: 9000
+sonarqube_host_port: 9000
+sonarqube_container_name: "qatu-sonarqube"
+sonarqube_quality_gate_name: "Qatu Way"
+sonarqube_host_url: "https://sonar-codigorotosa.devops.jala.edu/"
+
+# RabbitMQ
+rabbitmq_image: "rabbitmq:4.1-management-alpine"
+rabbitmq_container_name: "qatu-rabbitmq"
+
+# Networks
+qatu_edge_network: "qatu-edge"
+qatu_net_network: "qatu-net"
+qatu_backend_network: "qatu-backend"
+
+# Reverse proxy
+lb_container_name: "qatu-lb"
+lb_http_port: 80
+
+# Client and API container names + ports (used by
+# the lb nginx template and by Stage 7.5 roles).
+client_container_name: "qatu-client"
+client_internal_port: 8080
+client_host_port: 80
+api_container_name: "qatu-api"
+api_internal_port: 3000
+api_host_port: 5000
+
+# Public hostname & CORS/URL variables (L4 subdomain routing)
+public_hostname: "codigorotosa.devops.jala.edu"
+frontend_url: "https://dev-codigorotosa.devops.jala.edu"
+api_url: "https://devapi-codigorotosa.devops.jala.edu"
+
+# Ubuntu 26.04's codename is not yet in Docker's apt repository
+# (which currently publishes noble for 24.04). Use noble as the
+# Docker repo codename on newer Ubuntu releases. Docker CE
+# binaries are compatible across Ubuntu minor+1 releases. Remove
+# this override when Docker publishes the 26.04 codename.
+docker_apt_distro_codename: "noble"
