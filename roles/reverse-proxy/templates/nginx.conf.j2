@@ -1,9 +1,3 @@
-# Render by roles/reverse-proxy/tasks/main.yml.
-# nginx as reverse proxy for Qatu Marketplace (ADR-027).
-#
-# TLS is terminated at the university gateway. This Nginx
-# receives plain HTTP on port 80 and routes by path.
-
 events {
     worker_connections 1024;
 }
@@ -14,38 +8,15 @@ http {
     resolver_timeout 5s;
 
     server {
-        listen {{ lb_http_port }};
-        listen 443; # Fallback if gateway forwards HTTP to 443
-        server_name {{ public_hostname }};
+        listen {{ client_host_port }};
+        server_name {{ public_hostname }} _;
 
         client_max_body_size 100M;
 
-        # Dedicated healthcheck endpoint
         location = /health {
             access_log off;
             add_header Content-Type text/plain;
             return 200 "OK\n";
-        }
-
-        # Redirect /sonar to /sonar/
-        location = {{ sonarqube_web_context }} {
-            return 301 {{ sonarqube_web_context }}/;
-        }
-
-        location {{ sonarqube_web_context }}/ {
-            set $sonarqube_upstream "http://{{ sonarqube_container_name }}:{{ sonarqube_internal_port }}";
-            proxy_pass $sonarqube_upstream$request_uri;
-            proxy_http_version 1.1;
-            proxy_set_header Host $host;
-            proxy_set_header X-Real-IP $remote_addr;
-            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto https;
-            proxy_set_header X-Forwarded-Host $host;
-            proxy_set_header X-Forwarded-Port 443;
-            proxy_set_header Upgrade $http_upgrade;
-            proxy_set_header Connection "upgrade";
-            proxy_read_timeout 300s;
-            proxy_send_timeout 300s;
         }
 
         location /v1/ {

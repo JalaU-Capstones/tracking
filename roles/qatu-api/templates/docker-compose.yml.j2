@@ -7,8 +7,8 @@ services:
     restart: unless-stopped
     env_file:
       - "{{ qatu_api_env_file }}"
-    expose:
-      - "{{ api_internal_port }}"
+    ports:
+      - "{{ api_host_port }}:{{ api_internal_port }}"
     networks:
       - {{ qatu_net_network }}
       - {{ qatu_backend_network }}

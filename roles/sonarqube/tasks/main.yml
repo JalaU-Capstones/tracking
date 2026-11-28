@@ -7,7 +7,7 @@
       - qatu_edge_network is defined
       - sonarqube_image is defined
       - sonarqube_internal_port is defined
-      - sonarqube_web_context is defined
+      - sonarqube_host_port is defined
       - sonarqube_container_name is defined
     fail_msg: >-
       roles/sonarqube requires inventory variables from
@@ -85,7 +85,7 @@
       - -q
       - -O
       - /dev/null
-      - "http://127.0.0.1:{{ sonarqube_internal_port }}{{ sonarqube_web_context }}/api/system/status"
+      - "http://127.0.0.1:{{ sonarqube_internal_port }}/api/system/status"
   register: sonarqube_probe
   changed_when: false
   retries: "{{ sonarqube_wait_retries }}"

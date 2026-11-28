@@ -28,11 +28,11 @@ client_image_version: "v2.0.0"
 
 # SonarQube (per ADR-027 + ADR-028)
 sonarqube_image: "sonarqube:10.7-community"
-sonarqube_web_context: "/sonar"
 sonarqube_internal_port: 9000
+sonarqube_host_port: 9000
 sonarqube_container_name: "qatu-sonarqube"
 sonarqube_quality_gate_name: "Qatu Way"
-sonarqube_host_url: "https://{{ public_hostname }}/sonar/"
+sonarqube_host_url: "https://sonar-codigorotosa.devops.jala.edu/"
 
 # RabbitMQ
 rabbitmq_image: "rabbitmq:4.1-management-alpine"
@@ -47,15 +47,19 @@ qatu_backend_network: "qatu-backend"
 lb_container_name: "qatu-lb"
 lb_http_port: 80
 
-# Client and API container names + internal ports (used by
+# Client and API container names + ports (used by
 # the lb nginx template and by Stage 7.5 roles).
 client_container_name: "qatu-client"
 client_internal_port: 8080
+client_host_port: 80
 api_container_name: "qatu-api"
 api_internal_port: 3000
+api_host_port: 5000
 
-# Public hostname (fixed by university)
+# Public hostname & CORS/URL variables (L4 subdomain routing)
 public_hostname: "codigorotosa.devops.jala.edu"
+frontend_url: "https://dev-codigorotosa.devops.jala.edu"
+api_url: "https://devapi-codigorotosa.devops.jala.edu"
 
 # Ubuntu 26.04's codename is not yet in Docker's apt repository
 # (which currently publishes noble for 24.04). Use noble as the

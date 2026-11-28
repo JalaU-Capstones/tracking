@@ -10,9 +10,7 @@
       - public_hostname is defined
       - client_container_name is defined
       - client_internal_port is defined
-      - sonarqube_container_name is defined
-      - sonarqube_internal_port is defined
-      - sonarqube_web_context is defined
+      - client_host_port is defined
     fail_msg: >-
       roles/reverse-proxy requires inventory variables from
       inventories/<env>/group_vars/all/vars.yml. Load the

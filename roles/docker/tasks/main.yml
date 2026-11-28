@@ -115,3 +115,28 @@
     - vault_registry_username != 'REPLACE'
     - vault_registry_token != 'REPLACE'
   tags: [docker, registry-login]
+
+- name: Ensure .docker directory exists for provisioner user
+  ansible.builtin.file:
+    path: "~{{ ansible_user }}/.docker"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0700"
+  when:
+    - vault_registry_username is defined
+    - vault_registry_username != 'REPLACE'
+  tags: [docker, registry-login]
+
+- name: Copy Docker config to provisioner user
+  ansible.builtin.copy:
+    src: /root/.docker/config.json
+    dest: "~{{ ansible_user }}/.docker/config.json"
+    remote_src: true
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+  when:
+    - vault_registry_username is defined
+    - vault_registry_username != 'REPLACE'
+  tags: [docker, registry-login]

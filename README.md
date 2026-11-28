@@ -329,16 +329,24 @@ Runs four roles in order:
 2. `docker` — Docker Engine + Compose v2 via apt (never snap),
    private registry login (if vault keys are populated).
 3. `reverse-proxy` — `qatu-edge` network, `qatu-lb` nginx on host
-   port 80 (TLS handled by university gateway).
+   port 80 (L4 forwarded from `dev-codigorotosa.devops.jala.edu`,
+   TLS handled by university gateway).
 4. `sonarqube` — SonarQube 10.7-community + dedicated
-   Postgres on `qatu-sonarqube-net`, served under `/sonar/`.
+   Postgres on `qatu-sonarqube-net`, bound to host port 9000
+   (L4 forwarded from `sonar-codigorotosa.devops.jala.edu`).
+
+Subdomain-to-port mapping (L4 forwarding via university gateway):
+
+- `https://dev-codigorotosa.devops.jala.edu` -> VM port 80 (`qatu-lb` -> `qatu-client:8080`)
+- `https://devapi-codigorotosa.devops.jala.edu` -> VM port 5000 (`qatu-api:3000`)
+- `https://sonar-codigorotosa.devops.jala.edu` -> VM port 9000 (`qatu-sonarqube:9000`)
 
 All four roles use Docker Hub images only. No private
 registry pull. Safe to run today.
 
 ### After Phase 1 — one-time SonarQube setup (operator)
 
-Browse to `https://codigorotosa.devops.jala.edu/sonar/` and
+Browse to `https://sonar-codigorotosa.devops.jala.edu/` and
 complete:
 
 1. Log in as `admin` / `admin`, rotate the password.
@@ -350,7 +358,7 @@ complete:
 4. Set "Qatu Way" as the default gate.
 5. Generate an analysis token for each project.
 6. Store in each GitLab project's CI/CD variables:
-   - `SONAR_HOST_URL=https://codigorotosa.devops.jala.edu/sonar/`
+   - `SONAR_HOST_URL=https://sonar-codigorotosa.devops.jala.edu/`
    - `SONAR_TOKEN=<token>` (masked, protected)
 7. Notify Gabriel and Agustin that SonarQube is ready.
 
@@ -392,7 +400,7 @@ Phase 1 is needed.
 
 After the first deploy, log into SonarQube to complete setup:
 
-1. Browse to `https://codigorotosa.devops.jala.edu/sonar/`
+1. Browse to `https://sonar-codigorotosa.devops.jala.edu/`
 2. Log in with the default `admin` / `admin`, then rotate the
    password immediately
 3. Create a local project `qatu-api` (Branch: main)
@@ -409,7 +417,7 @@ After the first deploy, log into SonarQube to complete setup:
 7. For each project, generate an analysis token, and store it as
    `SONAR_TOKEN` in the corresponding GitLab project's CI/CD
    variables (masked + protected)
-8. Store `SONAR_HOST_URL=https://codigorotosa.devops.jala.edu/sonar/`
+8. Store `SONAR_HOST_URL=https://sonar-codigorotosa.devops.jala.edu/`
    in each project's CI/CD variables
 
 The playbook's `uri` pre-flight at the top of the SonarQube role
@@ -453,21 +461,24 @@ Expected running containers (all `Up`):
 ### Public endpoints
 
 Public traffic hits the university gateway over HTTPS, which
-terminates TLS and forwards plain HTTP on port 80 to `qatu-lb`:
+terminates TLS and L4-forwards each subdomain to its VM host port:
+
+- `https://dev-codigorotosa.devops.jala.edu` -> VM port 80 (Client via `qatu-lb`)
+- `https://devapi-codigorotosa.devops.jala.edu` -> VM port 5000 (API)
+- `https://sonar-codigorotosa.devops.jala.edu` -> VM port 9000 (SonarQube)
 
 ```bash
-# HTTP -> HTTPS 301 (handled by the university gateway)
-curl -sI http://codigorotosa.devops.jala.edu | head -3
-# Expect: HTTP/1.1 301 Moved Permanently, Location: https://...
+# Client health (port 80)
+curl -sI https://dev-codigorotosa.devops.jala.edu/health | head -3
 
-# TLS handshake (university gateway — no -k needed)
-curl -sI https://codigorotosa.devops.jala.edu/ | head -3
+# Client SPA (port 80)
+curl -sI https://dev-codigorotosa.devops.jala.edu/ | head -3
 
-# SonarQube system status
-curl -s https://codigorotosa.devops.jala.edu/sonar/api/system/status
+# API health (port 5000)
+curl -s https://devapi-codigorotosa.devops.jala.edu/v1/health
 
-# API health
-curl -s https://codigorotosa.devops.jala.edu/v1/health
+# SonarQube system status (port 9000)
+curl -s https://sonar-codigorotosa.devops.jala.edu/api/system/status
 ```
 
 ### Admin interfaces (not publicly exposed)
@@ -559,7 +570,8 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | `qatu-api` fails health check | Migrations still running or DB unreachable | `ssh qatu-dev "docker logs qatu-api --tail 100"` |
 | Idempotency run reports `changed > 0` | Usually a template diff | Inspect the specific task's `changed` output; fix the template |
 | `docker manifest inspect` on api:latest returns `manifest unknown` | Phase 2 attempted before the backend release ticket completed | Wait for v2.1.0 tag pipeline to complete; verify in GitLab Container Registry UI |
-| SonarQube `/sonar/api/system/status` returns DOWN | Postgres backend unreachable or still starting | `ssh qatu-dev "docker logs qatu-sonarqube-db --tail 50"` and `ssh qatu-dev "docker logs qatu-sonarqube --tail 50"` |
+| `docker manifest inspect` fails with `denied` | The user's Docker config was not updated | Run the docker role again (it copies `/root/.docker/config.json` to the user). |
+| SonarQube `/api/system/status` returns DOWN | Postgres backend unreachable or still starting | `ssh qatu-dev "docker logs qatu-sonarqube-db --tail 50"` and `ssh qatu-dev "docker logs qatu-sonarqube --tail 50"` |
 | Phase 1 reports `Unable to find image 'qatu-client' locally` | deploy-sonarqube.yml was run but somehow included qatu-client (operator error or wrong playbook) | Confirm the command used `playbooks/deploy-sonarqube.yml`, not `playbooks/deploy.yml` |
 | Second Phase 1 run reports `changed > 0` for `docker` role | `docker_login` reauthorized (token changed) | Expected only when the vault token was rotated; otherwise inspect `docker config` on target |
 | `ssh spanish-c@devops.jala.edu "..."` prints "This account is currently not available." | Bastion is jump-only (no login shell). Expected. | Use `ssh qatu-dev` instead; the ProxyJump in `~/.ssh/config` routes through the bastion automatically. |
@@ -569,7 +581,7 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | `ansible-vault view` fails with "Decryption failed" | Wrong vault password or file corrupted | Confirm `~/.vault-pass-qatu` is the same file used when encrypting. Re-create from password manager backup. |
 | `ansible-playbook --syntax-check` fails with "the role 'X' was not found" in CI | GitLab CI world-writable directory causes Ansible to ignore `ansible.cfg` | Ensure `ANSIBLE_CONFIG` is set in `.gitlab-ci.yml` |
 | `qatu-lb` status is `(unhealthy)` | Healthcheck hit `/` which proxied to missing `qatu-client` in Phase 1 | Fixed in Stage 7.10: healthcheck now hits `/health` (dedicated 200 endpoint). |
-| Gateway returns 502 Bad Gateway on `/sonar` | University gateway cannot reach port 80, or `/sonar` (no trailing slash) fell through to `location /` | Fixed in Stage 7.10: Nginx now listens on both 80 and 443; `location = /sonar` redirects to `/sonar/`; `/health` endpoint confirmed before deploy. |
+| Gateway returns 502 Bad Gateway | University gateway cannot reach the target host port (80, 5000, or 9000) | Verify `docker ps` and confirm the service is bound to its expected host port (`80`, `5000`, `9000`). |
 
 ---
 
