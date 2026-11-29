@@ -5,6 +5,11 @@ services:
     image: {{ reverse_proxy_nginx_image }}
     container_name: {{ lb_container_name }}
     restart: unless-stopped
+    environment:
+      - PUBLIC_HOSTNAME={{ public_hostname }}
+      - FRONTEND_URL={{ frontend_url }}
+      - API_URL={{ api_url }}
+      - CORS_ALLOWED_ORIGINS={{ cors_allowed_origins | default(frontend_url | default('*')) }}
     ports:
       - "{{ client_host_port }}:{{ lb_http_port }}"
     volumes:

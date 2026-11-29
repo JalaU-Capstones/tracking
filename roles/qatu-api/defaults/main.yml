@@ -2,10 +2,14 @@
 # Role-private defaults. Environment-scoped vars
 # (api_image, api_image_version, api_container_name,
 # api_internal_port, qatu_base_dir, qatu_group, qatu_net_network,
-# qatu_backend_network, public_hostname) live in inventories/
+# qatu_backend_network, public_hostname, frontend_url, api_url,
+# cors_allowed_origins) live in inventories/
 # <env>/group_vars/all/vars.yml.
 
 qatu_api_config_dir: "{{ qatu_base_dir }}/api"
 qatu_api_env_file: "{{ qatu_base_dir }}/.env"
 qatu_api_health_retries: 60
 qatu_api_health_delay: 10
+frontend_url: "{{ frontend_url | default('http://localhost:5173') }}"
+api_url: "{{ api_url | default('http://localhost:3000') }}"
+cors_allowed_origins: "{{ cors_allowed_origins | default(frontend_url) }}"

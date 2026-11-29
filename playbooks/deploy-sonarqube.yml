@@ -7,12 +7,11 @@
 #
 # Why a separate playbook?
 #   The full-stack playbooks/deploy.yml pulls qatu-api and
-#   qatu-client images from the private GitLab Container
-#   Registry. Those tags (api:latest = v2.1.0, client:latest
-#   = v2.0.0) are NOT YET PUBLISHED until the backend and
-#   frontend release tickets are completed. SonarQube has no
-#   such dependency: all of its images live on Docker Hub and
-#   are pulled from a public registry.
+#   qatu-client images from GHCR. Those tags may not yet be
+#   published until the backend and frontend release tickets
+#   are completed. SonarQube has no such dependency: all of
+#   its images live on Docker Hub and are pulled from a
+#   public registry.
 #
 #   SonarQube must be ONLINE before those release tickets push
 #   their v* tags so that the tag pipelines can reach

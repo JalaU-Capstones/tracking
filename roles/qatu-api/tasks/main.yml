@@ -10,6 +10,8 @@
       - api_container_name is defined
       - api_internal_port is defined
       - public_hostname is defined
+      - frontend_url is defined
+      - api_url is defined
     fail_msg: >-
       roles/qatu-api requires inventory variables from
       inventories/<env>/group_vars/all/vars.yml.
@@ -19,13 +21,31 @@
 - name: Require API runtime secrets from vault
   ansible.builtin.assert:
     that:
-      - vault_qatu_jwt_secret is defined and vault_qatu_jwt_secret != 'REPLACE'
-      - vault_database_url is defined and vault_database_url != 'REPLACE'
-      - vault_supabase_url is defined and vault_supabase_url != 'REPLACE'
-      - vault_supabase_anon_key is defined and vault_supabase_anon_key != 'REPLACE'
-      - vault_supabase_service_role_key is defined and vault_supabase_service_role_key != 'REPLACE'
+      - >-
+        vault_qatu_jwt_secret is defined and
+        vault_qatu_jwt_secret != 'REPLACE' and
+        not vault_qatu_jwt_secret.startswith('CHANGEME')
+      - >-
+        vault_database_url is defined and
+        vault_database_url != 'REPLACE' and
+        not vault_database_url.startswith('CHANGEME')
+      - >-
+        vault_supabase_url is defined and
+        vault_supabase_url != 'REPLACE' and
+        not vault_supabase_url.startswith('CHANGEME')
+      - >-
+        vault_supabase_anon_key is defined and
+        vault_supabase_anon_key != 'REPLACE' and
+        not vault_supabase_anon_key.startswith('CHANGEME')
+      - >-
+        vault_supabase_service_role_key is defined and
+        vault_supabase_service_role_key != 'REPLACE' and
+        not vault_supabase_service_role_key.startswith('CHANGEME')
       - vault_rabbitmq_default_user is defined
-      - vault_rabbitmq_default_pass is defined and vault_rabbitmq_default_pass != 'REPLACE'
+      - >-
+        vault_rabbitmq_default_pass is defined and
+        vault_rabbitmq_default_pass != 'REPLACE' and
+        not vault_rabbitmq_default_pass.startswith('CHANGEME')
     fail_msg: >-
       API runtime secrets must be present in the encrypted
       vault (jwt secret, database URL, Supabase URL/keys,

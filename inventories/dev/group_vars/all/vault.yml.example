@@ -7,42 +7,39 @@
 #   ansible-vault encrypt inventories/dev/group_vars/all/vault.yml \
 #     --vault-password-file ~/.vault-pass-qatu
 #
-# Then commit the encrypted vault.yml.
+# Then keep vault.yml local and uncommitted (it is in .gitignore).
 #
 # To edit later:
 #
 #   ansible-vault edit inventories/dev/group_vars/all/vault.yml \
 #     --vault-password-file ~/.vault-pass-qatu
 
-# Backend application secrets (from Supabase project + local config)
-vault_qatu_jwt_secret: "REPLACE"
-vault_database_url: "REPLACE"
-vault_supabase_url: "REPLACE"
-vault_supabase_anon_key: "REPLACE"
-vault_supabase_service_role_key: "REPLACE"
+# Backend application secrets (Supabase project & database)
+vault_qatu_jwt_secret: "CHANGEME_JWT_SECRET"
+vault_database_url: "CHANGEME_POSTGRESQL_DATABASE_URL"
+vault_supabase_url: "CHANGEME_SUPABASE_URL"
+vault_supabase_anon_key: "CHANGEME_SUPABASE_ANON_KEY"
+vault_supabase_service_role_key: "CHANGEME_SUPABASE_SERVICE_ROLE_KEY"
 vault_supabase_storage_bucket: "avatars"
-vault_supabase_storage_public_url: "REPLACE"
+vault_supabase_storage_public_url: "CHANGEME_SUPABASE_STORAGE_PUBLIC_URL"
 
 # Google OAuth
-vault_google_client_id: "REPLACE"
-vault_google_client_secret: "REPLACE"
+vault_google_client_id: "CHANGEME_GOOGLE_CLIENT_ID"
+vault_google_client_secret: "CHANGEME_GOOGLE_CLIENT_SECRET"
 
-# Public App URL (optional, leave blank for now)
+# Public App URL (optional, e.g. https://<PUBLIC_HOSTNAME> or leave blank)
 vault_public_app_url: ""
 
 # RabbitMQ credentials
 vault_rabbitmq_default_user: "qatu"
-vault_rabbitmq_default_pass: "REPLACE"
+vault_rabbitmq_default_pass: "CHANGEME_RABBITMQ_PASSWORD"
 
-# GitLab Container Registry credentials.
-# Recommend a Deploy Token with read_registry scope (project
-# or group level) over a Personal Access Token.
-# Username for a Deploy Token is like
-#   gitlab+deploy-token-<N>
-# Username for a PAT is your GitLab username.
-vault_registry_username: "REPLACE"
-vault_registry_token: "REPLACE"
+# GitHub Container Registry (GHCR) credentials.
+# Use a GitHub Personal Access Token with read:packages scope
+# or a GitHub Actions token with package read permissions.
+vault_registry_username: "CHANGEME_GITHUB_USERNAME"
+vault_registry_token: "CHANGEME_GHCR_PAT_TOKEN"
 
 # SonarQube database password (used by the dedicated
 # qatu-sonarqube-db container).
-vault_sonarqube_db_password: "REPLACE"
+vault_sonarqube_db_password: "CHANGEME_SONAR_DB_PASSWORD"

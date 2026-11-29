@@ -1,6 +1,7 @@
 # CI stand-in for "run_playbook"
-# Applying the SonarQube playbook on a GitLab runner needs a Docker daemon,
-# a free port, and usually fails. This playbook runs for real and only checks that the lab contract is intact
+# Applying the SonarQube playbook in CI needs a Docker daemon and
+# a free port, and usually fails in ephemeral runners. This playbook
+# runs for real and only checks that the lab contract is intact.
 
 - name: Mock run of the configuration-management playbook
   hosts: local

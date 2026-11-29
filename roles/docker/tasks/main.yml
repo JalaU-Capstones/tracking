@@ -89,17 +89,17 @@
 # runs one of:
 #   -e registry_reauthorize=true   (override below if desired)
 #   OR
-#   docker logout registry.gitlab.com  on the target
+#   docker logout ghcr.io  on the target
 #   OR
 #   rm /root/.docker/config.json       on the target
 # For the lab, the simplest rotation path is to delete the
 # config file and re-run the docker role:
 #   ansible-playbook playbooks/deploy.yml --tags registry-login
 #
-# Recommendation: Use a GitLab Deploy Token (read_registry scope)
-# over a Personal Access Token. Deploy Tokens are scoped to a
-# group/project and do not grant access to other GitLab resources.
-- name: Log in to the private GitLab Container Registry
+# Recommendation: Use a GitHub PAT with read:packages scope
+# (fine-grained or classic) over broader tokens. Tokens are scoped
+# to a package/org and do not grant access to other resources.
+- name: Log in to the container registry
   community.docker.docker_login:
     registry: "{{ registry_host }}"
     username: "{{ vault_registry_username }}"

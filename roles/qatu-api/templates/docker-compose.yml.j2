@@ -7,6 +7,11 @@ services:
     restart: unless-stopped
     env_file:
       - "{{ qatu_api_env_file }}"
+    environment:
+      - API_URL={{ api_url }}
+      - FRONTEND_URL={{ frontend_url }}
+      - ALLOWED_ORIGINS={{ cors_allowed_origins | default(frontend_url) }}
+      - CORS_ORIGINS={{ cors_allowed_origins | default(frontend_url) }}
     ports:
       - "{{ api_host_port }}:{{ api_internal_port }}"
     networks:

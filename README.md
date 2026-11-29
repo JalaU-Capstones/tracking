@@ -3,7 +3,7 @@
 Release engineering, CI/CD, and infrastructure-as-code for the
 api and client repositories. Ansible playbooks deploy both
 applications, SonarQube, and a shared reverse proxy to the
-university dev server.
+target server.
 
 ## Contents
 
@@ -29,8 +29,7 @@ Workstation (operator):
 - ansible-core >= 2.15 (verify: `ansible --version`)
 - ansible-lint >= 24 (`ansible-lint --version`)
 - yamllint >= 1.32 (`yamllint --version`)
-- glab authenticated as CodeWithBotinaOficial (`glab auth status`)
-- The two PEM-format SSH private keys from the university
+- The two PEM-format SSH private keys for bastion and target
   (`-----BEGIN OPENSSH PRIVATE KEY----- ... -----END OPENSSH
   PRIVATE KEY-----`)
 
@@ -39,20 +38,20 @@ Server:
 - Ubuntu 22.04, 24.04, or 26.04 LTS (Docker apt repo codename is
   overridden to noble for 26.04 — see `docker_apt_distro_codename`
   in `inventories/dev/group_vars/all/vars.yml`)
-- The provisioning user (`huancar`) has passwordless sudo
-- Inbound TCP 80 open from the university gateway (TLS termination on port 443 is handled externally by the university gateway)
+- The provisioning user has passwordless sudo
+- Inbound TCP 80 open from the gateway (TLS termination on port 443 is handled externally by the gateway)
 
 ---
 
 ## Bastion access and operator workstation setup
 
-All SSH traffic to the dev server goes through the university
-bastion at `devops.jala.edu`. The bastion user is `spanish-c`.
-The dev server is `huancar@10.27.5.146` on the internal network.
+All SSH traffic to the dev server goes through the bastion
+at `<BASTION_HOST>` (set in `inventories/<env>/group_vars/all/vars.yml`).
+The dev server is at `<TARGET_HOST_IP>` on the internal network.
 
 ### Place the PEM keys
 
-The university provides two private keys already in PEM format
+You need two private keys in PEM format
 (each begins with `-----BEGIN OPENSSH PRIVATE KEY-----` and ends
 with `-----END OPENSSH PRIVATE KEY-----`). Save each key verbatim
 to the paths referenced by `~/.ssh/config`:
@@ -62,12 +61,12 @@ mkdir -p ~/.ssh
 # Write ~/.ssh/qatu-bastion with the bastion PEM key
 # Write ~/.ssh/qatu-target with the target PEM key
 chmod 600 ~/.ssh/qatu-bastion ~/.ssh/qatu-target
-ssh-keyscan -H devops.jala.edu >> ~/.ssh/known_hosts
+ssh-keyscan -H <BASTION_HOST> >> ~/.ssh/known_hosts
 ```
 
 Do NOT base64-encode the keys for workstation use — they are
 already PEM. Base64 is only required when the keys are stored
-as GitLab CI/CD variables (future CI path, not part of Phase 1
+as CI/CD secrets (future CI path, not part of Phase 1
 or Phase 2).
 
 ### SSH config for the bastion hop
@@ -75,16 +74,16 @@ or Phase 2).
 Add to `~/.ssh/config` (create if missing):
 
 ```text
-Host devops.jala.edu
-    User spanish-c
+Host <BASTION_HOST>
+    User <BASTION_USER>
     IdentityFile ~/.ssh/qatu-bastion
     IdentitiesOnly yes
 
 Host qatu-dev
-    HostName 10.27.5.146
-    User huancar
+    HostName <TARGET_HOST_IP>
+    User <TARGET_SSH_USER>
     IdentityFile ~/.ssh/qatu-target
-    ProxyJump devops.jala.edu
+    ProxyJump <BASTION_HOST>
 ```
 
 ### Smoke test
@@ -93,14 +92,12 @@ Host qatu-dev
 ssh qatu-dev "hostname && whoami"
 ```
 
-Expected: the server hostname (e.g. `codigorotosa-lab`), then
-`huancar`.
+Expected: the server hostname, then `<TARGET_SSH_USER>`.
 
-Note: `ssh spanish-c@devops.jala.edu` directly will always
-print "This account is currently not available." — the bastion
-is a jump-only account with no login shell. ProxyJump works
-without a bastion shell. Always use `ssh qatu-dev`; never
-shell into the bastion.
+Note: connecting directly to the bastion with a login shell
+may print "This account is currently not available." — the bastion
+is typically jump-only. ProxyJump works without a bastion shell.
+Always use `ssh qatu-dev`; never shell into the bastion directly.
 
 ### Environment variable for Ansible
 
@@ -167,11 +164,11 @@ ansible-vault edit \
 
 ### Registry credentials
 
-Use a GitLab **Deploy Token** (read_registry scope, project or
-group level) over a Personal Access Token. Set:
+Use a GHCR **Personal Access Token** (read:packages scope) or a GitHub
+Actions token with package read permissions. Set:
 
-- `vault_registry_username` — for a Deploy Token: `gitlab+deploy-token-<N>`
-- `vault_registry_token` — the token value
+- `vault_registry_username` — your GitHub username or org bot account
+- `vault_registry_token` — the token value (classic PAT or fine-grained)
 
 ---
 
@@ -184,13 +181,13 @@ fix in the Troubleshooting section below.
 ### 0. DNS resolves to the dev server (informational)
 
 ```bash
-dig +short codigorotosa.devops.jala.edu
+dig +short <PUBLIC_HOSTNAME>
 ```
 
-Expected: `10.27.5.146` (or your assigned IP). If empty, the
-university has not yet configured the DNS A record. Phase 1
+Expected: `<TARGET_HOST_IP>` (or your assigned IP). If empty,
+the DNS A record has not been configured yet. Phase 1
 still runs (all containers start) but SonarQube will not be
-reachable from GitLab.com shared runners until DNS resolves.
+reachable from CI runners until DNS resolves.
 
 ### 1. Bastion + ProxyJump chain
 
@@ -198,8 +195,8 @@ reachable from GitLab.com shared runners until DNS resolves.
 ssh qatu-dev "hostname && whoami"
 ```
 
-Expected: server hostname, then `huancar`. (The bastion itself is
-jump-only and will reject a direct shell — that is not an error.)
+Expected: server hostname, then `<TARGET_SSH_USER>`. (The bastion
+itself is jump-only and will reject a direct shell — that is not an error.)
 
 ### 3. Passwordless sudo
 
@@ -207,9 +204,8 @@ jump-only and will reject a direct shell — that is not an error.)
 ssh qatu-dev "sudo -n true && echo SUDO_OK"
 ```
 
-Expected: `SUDO_OK`. If this fails, the university did not
-provision passwordless sudo for `huancar` — request it before
-proceeding.
+Expected: `SUDO_OK`. If this fails, passwordless sudo has not been
+provisioned for `<TARGET_SSH_USER>` — request it before proceeding.
 
 ### 4. Target OS
 
@@ -236,28 +232,27 @@ From your workstation:
 
 ```bash
 curl -sI --connect-timeout 3 --max-time 5 \
-  http://10.27.5.146 | head -1
+  http://<TARGET_HOST_IP> | head -1
 ```
 
 Before Phase 1, this will time out (nginx not installed yet).
-After Phase 1, `http://10.27.5.146` should return an HTTP response
+After Phase 1, `http://<TARGET_HOST_IP>` should return an HTTP response
 from `qatu-lb` on port 80 (TLS termination is handled externally by
-the university gateway). If it still times out after Phase 1, the
-university firewall is blocking inbound port 80 — escalate to
-the instructor.
+the gateway). If it still times out after Phase 1, the
+firewall may be blocking inbound port 80.
 
 ### 7. Registry token (Phase 2 only)
 
 ```bash
 echo "$vault_registry_token" | \
-  docker login registry.gitlab.com \
+  docker login ghcr.io \
     --username "$vault_registry_username" \
     --password-stdin
 ```
 
 Run from your workstation (not the server). Expected:
 `Login Succeeded`. If it fails, the token is expired or lacks
-`read_registry` scope — regenerate it in GitLab.
+`read:packages` scope — regenerate it in GitHub.
 
 ### 8. Vault readable
 
@@ -333,25 +328,22 @@ Runs four roles in order:
 2. `docker` — Docker Engine + Compose v2 via apt (never snap),
    private registry login (if vault keys are populated).
 3. `reverse-proxy` — `qatu-edge` network, `qatu-lb` nginx on host
-   port 80 (L4 forwarded from `dev-codigorotosa.devops.jala.edu`,
-   TLS handled by university gateway).
+   port 80 (TLS termination handled by an external gateway).
 4. `sonarqube` — SonarQube 10.7-community + dedicated
-   Postgres on `qatu-sonarqube-net`, bound to host port 9000
-   (L4 forwarded from `sonar-codigorotosa.devops.jala.edu`).
+   Postgres on `qatu-sonarqube-net`, bound to host port 9000.
 
-Subdomain-to-port mapping (L4 forwarding via university gateway):
+Subdomain-to-port mapping (L4 forwarding via gateway):
 
-- `https://dev-codigorotosa.devops.jala.edu` -> VM port 80 (`qatu-lb` -> `qatu-client:8080`)
-- `https://devapi-codigorotosa.devops.jala.edu` -> VM port 5000 (`qatu-api:3000`)
-- `https://sonar-codigorotosa.devops.jala.edu` -> VM port 9000 (`qatu-sonarqube:9000`)
+- `https://dev.<PUBLIC_HOSTNAME>` -> VM port 80 (`qatu-lb` -> `qatu-client:8080`)
+- `https://devapi.<PUBLIC_HOSTNAME>` -> VM port 5000 (`qatu-api:3000`)
+- `https://sonar.<PUBLIC_HOSTNAME>` -> VM port 9000 (`qatu-sonarqube:9000`)
 
 All four roles use Docker Hub images only. No private
 registry pull. Safe to run today.
 
 ### After Phase 1 — one-time SonarQube setup (operator)
 
-Browse to `https://sonar-codigorotosa.devops.jala.edu/` and
-complete:
+Browse to `https://sonar.<PUBLIC_HOSTNAME>/` and complete:
 
 1. Log in as `admin` / `admin`, rotate the password.
 2. Create local projects `qatu-api` and `qatu-client`
@@ -361,26 +353,26 @@ complete:
    below).
 4. Set "Qatu Way" as the default gate.
 5. Generate an analysis token for each project.
-6. Store in each GitLab project's CI/CD variables:
-   - `SONAR_HOST_URL=https://sonar-codigorotosa.devops.jala.edu/`
+6. Store in each project's CI/CD variables:
+   - `SONAR_HOST_URL=https://sonar.<PUBLIC_HOSTNAME>/`
    - `SONAR_TOKEN=<token>` (masked, protected)
-7. Notify Gabriel and Agustin that SonarQube is ready.
+7. Notify backend and frontend owners that SonarQube is ready.
 
 ### Phase 2 — Deploy the full application stack (after release tickets)
 
-Prerequisite: `api:latest` (= v2.1.0) and `client:latest`
-(= v2.0.0) must exist in `registry.gitlab.com/.../grupo-2`.
+Prerequisite: `ghcr.io/jalau-capstones/qatu-api:latest` and
+`ghcr.io/jalau-capstones/qatu-client:latest` must be published to GHCR.
 
-> **Client CI requirement:** `VITE_API_BASE_URL` must be set in the Client GitLab CI/CD variables to `https://devapi-codigorotosa.devops.jala.edu/v1` (or `https://api-codigorotosa.devops.jala.edu/v1` for prod) so the static frontend build points to the correct API.
+> **Client CI requirement:** `VITE_API_BASE_URL` must be set in the Client CI/CD variables to `https://devapi.<PUBLIC_HOSTNAME>/v1` (or `https://api.<PUBLIC_HOSTNAME>/v1` for prod) so the static frontend build points to the correct API.
 
 Verify:
 
 ```bash
 docker manifest inspect \
-  registry.gitlab.com/jala-university1/cohort-5/es.cssd-245.ga.t2.26.m2/sd/group-b/grupo-2/api:latest \
+  ghcr.io/jalau-capstones/qatu-api:latest \
   > /dev/null && echo "api OK"
 docker manifest inspect \
-  registry.gitlab.com/jala-university1/cohort-5/es.cssd-245.ga.t2.26.m2/sd/group-b/grupo-2/client:latest \
+  ghcr.io/jalau-capstones/qatu-client:latest \
   > /dev/null && echo "client OK"
 ```
 
@@ -407,7 +399,7 @@ Phase 1 is needed.
 
 After the first deploy, log into SonarQube to complete setup:
 
-1. Browse to `https://sonar-codigorotosa.devops.jala.edu/`
+1. Browse to `https://sonar.<PUBLIC_HOSTNAME>/`
 2. Log in with the default `admin` / `admin`, then rotate the
    password immediately
 3. Create a local project `qatu-api` (Branch: main)
@@ -422,9 +414,9 @@ After the first deploy, log into SonarQube to complete setup:
    - Duplicated Lines on New Code <= 3.0%
 6. Set "Qatu Way" as the default gate
 7. For each project, generate an analysis token, and store it as
-   `SONAR_TOKEN` in the corresponding GitLab project's CI/CD
+   `SONAR_TOKEN` in the corresponding project's CI/CD
    variables (masked + protected)
-8. Store `SONAR_HOST_URL=https://sonar-codigorotosa.devops.jala.edu/`
+8. Store `SONAR_HOST_URL=https://sonar.<PUBLIC_HOSTNAME>/`
    in each project's CI/CD variables
 
 The playbook's `uri` pre-flight at the top of the SonarQube role
@@ -467,25 +459,25 @@ Expected running containers (all `Up`):
 
 ### Public endpoints
 
-Public traffic hits the university gateway over HTTPS, which
+Public traffic hits the gateway over HTTPS, which
 terminates TLS and L4-forwards each subdomain to its VM host port:
 
-- `https://dev-codigorotosa.devops.jala.edu` -> VM port 80 (Client via `qatu-lb`)
-- `https://devapi-codigorotosa.devops.jala.edu` -> VM port 5000 (API)
-- `https://sonar-codigorotosa.devops.jala.edu` -> VM port 9000 (SonarQube)
+- `https://dev.<PUBLIC_HOSTNAME>` -> VM port 80 (Client via `qatu-lb`)
+- `https://devapi.<PUBLIC_HOSTNAME>` -> VM port 5000 (API)
+- `https://sonar.<PUBLIC_HOSTNAME>` -> VM port 9000 (SonarQube)
 
 ```bash
 # Client health (port 80)
-curl -sI https://dev-codigorotosa.devops.jala.edu/health | head -3
+curl -sI https://dev.<PUBLIC_HOSTNAME>/health | head -3
 
 # Client SPA (port 80)
-curl -sI https://dev-codigorotosa.devops.jala.edu/ | head -3
+curl -sI https://dev.<PUBLIC_HOSTNAME>/ | head -3
 
 # API health (port 5000)
-curl -s https://devapi-codigorotosa.devops.jala.edu/v1/health
+curl -s https://devapi.<PUBLIC_HOSTNAME>/v1/health
 
 # SonarQube system status (port 9000)
-curl -s https://sonar-codigorotosa.devops.jala.edu/api/system/status
+curl -s https://sonar.<PUBLIC_HOSTNAME>/api/system/status
 ```
 
 ### Admin interfaces (not publicly exposed)
@@ -535,7 +527,7 @@ Pin the image tag in `inventories/dev/group_vars/all/vars.yml`:
 
 ```yaml
 api_image_version: "v2.0.0"   # was v2.1.0
-api_image: "{{ registry_base }}/api:v2.0.0"   # was :latest
+api_image: "ghcr.io/jalau-capstones/qatu-api:v2.0.0"   # was :latest
 ```
 
 Then run the affected role only:
@@ -568,27 +560,27 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `ssh: connect to host devops.jala.edu port 22: Connection timed out` | Bastion unreachable or key missing | Check `ssh -i ~/.ssh/qatu-bastion spanish-c@devops.jala.edu` |
+| `ssh: connect to host <BASTION_HOST> port 22: Connection timed out` | Bastion unreachable or key missing | Check `ssh -i ~/.ssh/qatu-bastion <BASTION_USER>@<BASTION_HOST>` |
 | `Permission denied (publickey)` on `qatu-dev` | Wrong target key or env var unset | Confirm `USER_KEY_PATH` and `ssh-add -l` |
-| `docker pull` fails with `denied` on registry.gitlab.com | Registry credentials missing or expired | Update `vault_registry_token` and re-run `--tags registry-login` |
+| `docker pull` fails with `denied` on `ghcr.io` | Registry credentials missing or expired | Update `vault_registry_token` and re-run `--tags registry-login` |
 | `lb` serves 502 on `/` immediately after deploy | `qatu-client` not yet started | Wait 30–60s; resolver picks up the new container |
 | SonarQube status `DOWN` / container restarts | DB unreachable or `vm.max_map_count` too low | `sudo sysctl -w vm.max_map_count=262144` and check `docker logs qatu-sonarqube-db` |
 | SonarQube pre-flight fails with "gate not found" | Manual provisioning not completed | Follow the "Pre-provisioned operator actions" section |
 | `qatu-api` fails health check | Migrations still running or DB unreachable | `ssh qatu-dev "docker logs qatu-api --tail 100"` |
 | Idempotency run reports `changed > 0` | Usually a template diff | Inspect the specific task's `changed` output; fix the template |
-| `docker manifest inspect` on api:latest returns `manifest unknown` | Phase 2 attempted before the backend release ticket completed | Wait for v2.1.0 tag pipeline to complete; verify in GitLab Container Registry UI |
+| `docker manifest inspect` on api:latest returns `manifest unknown` | Phase 2 attempted before the backend release ticket completed | Wait for the image to be published to GHCR; verify with `docker manifest inspect ghcr.io/jalau-capstones/qatu-api:latest` |
 | `docker manifest inspect` fails with `denied` | The user's Docker config was not updated | Run the docker role again (it copies `/root/.docker/config.json` to the user). |
 | SonarQube `/api/system/status` returns DOWN | Postgres backend unreachable or still starting | `ssh qatu-dev "docker logs qatu-sonarqube-db --tail 50"` and `ssh qatu-dev "docker logs qatu-sonarqube --tail 50"` |
 | Phase 1 reports `Unable to find image 'qatu-client' locally` | deploy-sonarqube.yml was run but somehow included qatu-client (operator error or wrong playbook) | Confirm the command used `playbooks/deploy-sonarqube.yml`, not `playbooks/deploy.yml` |
 | Second Phase 1 run reports `changed > 0` for `docker` role | `docker_login` reauthorized (token changed) | Expected only when the vault token was rotated; otherwise inspect `docker config` on target |
-| `ssh spanish-c@devops.jala.edu "..."` prints "This account is currently not available." | Bastion is jump-only (no login shell). Expected. | Use `ssh qatu-dev` instead; the ProxyJump in `~/.ssh/config` routes through the bastion automatically. |
+| Direct SSH to bastion prints "This account is currently not available." | Bastion is jump-only (no login shell). Expected. | Use `ssh qatu-dev` instead; the ProxyJump in `~/.ssh/config` routes through the bastion automatically. |
 | `apt install` fails on Ubuntu 26.04 with "Unable to locate package python3-docker" | `python3-docker` removed from `common_packages`; SDK is pip-installed | Expected. The pip fallback in `roles/common/tasks/main.yml` handles it. |
 | Docker apt repo 404 (missing distro entry for 26.04) | Docker has not published a repo for 26.04's codename | `docker_apt_distro_codename` is already overridden to `noble` in `vars.yml`; the warn task confirms it is in effect. Remove the override once Docker adds 26.04. |
-| `dig +short codigorotosa.devops.jala.edu` returns nothing | University DNS not configured | Contact the instructor. Phase 1 still runs; SonarQube runners in Phase 2 will fail until DNS resolves. |
+| `dig +short <PUBLIC_HOSTNAME>` returns nothing | DNS A record not configured | Configure the DNS record. Phase 1 still runs; SonarQube runners in Phase 2 will fail until DNS resolves. |
 | `ansible-vault view` fails with "Decryption failed" | Wrong vault password or file corrupted | Confirm `~/.vault-pass-qatu` is the same file used when encrypting. Re-create from password manager backup. |
-| `ansible-playbook --syntax-check` fails with "the role 'X' was not found" in CI | GitLab CI world-writable directory causes Ansible to ignore `ansible.cfg` | Ensure `ANSIBLE_CONFIG` is set in `.gitlab-ci.yml` |
+| `ansible-playbook --syntax-check` fails with "the role 'X' was not found" in CI | World-writable CI directory causes Ansible to ignore `ansible.cfg` | Ensure `ANSIBLE_CONFIG` is set as a CI/CD variable |
 | `qatu-lb` status is `(unhealthy)` | Healthcheck hit `/` which proxied to missing `qatu-client` in Phase 1 | Fixed in Stage 7.10: healthcheck now hits `/health` (dedicated 200 endpoint). |
-| Gateway returns 502 Bad Gateway | University gateway cannot reach the target host port (80, 5000, or 9000) | Verify `docker ps` and confirm the service is bound to its expected host port (`80`, `5000`, `9000`). |
+| Gateway returns 502 Bad Gateway | Gateway cannot reach the target host port (80, 5000, or 9000) | Verify `docker ps` and confirm the service is bound to its expected host port (`80`, `5000`, `9000`). |
 
 ---
 
@@ -596,11 +588,15 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── ansible.cfg
 ├── .ansible-lint
+├── .env.example
 ├── .gitignore
-├── .gitlab-ci.yml
 ├── .yamllint
+├── LICENSE
 ├── README.md
 ├── requirements.yml
 ├── inventories/
@@ -608,7 +604,7 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 │   │   ├── hosts.yml
 │   │   └── group_vars/all/{vars.yml, vault.yml.example}  # vault.yml is local + gitignored
 │   └── prod/
-│       ├── hosts.yml                  # 10.27.5.166
+│       ├── hosts.yml                  # <TARGET_HOST_IP>
 │       └── group_vars/all/{vars.yml, vault.yml.example}
 ├── playbooks/
 │   ├── deploy.yml                # Phase 2 (full stack)
@@ -628,7 +624,7 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 ## Lab W4 quickstart (legacy)
 
 This section is preserved from Lab Week 4 and is not part of the
-Week 5 deployment. It is referenced by `.gitlab-ci.yml` (which
+Week 5 deployment. It is referenced by the CI pipeline (which
 still validates the three Lab W4 playbooks) and by the Lab W4 PDF
 evidence in `screenshots/`.
 
@@ -656,10 +652,10 @@ Run the playbook a second time to confirm it does not recreate the database.
 
 ## References
 
-- [ADR-025: Cloud Deployment with Ansible](https://gitlab.com/jala-university1/cohort-5/ES.CSSD-245.GA.T2.26.M2/SD/group-b/grupo-2/-/wikis/Architecture/ADR/ADR-025-Cloud-Deployment-With-Ansible)
-- [ADR-026: Environment Variable Management](https://gitlab.com/jala-university1/cohort-5/ES.CSSD-245.GA.T2.26.M2/SD/group-b/grupo-2/-/wikis/Architecture/ADR/ADR-026-Environment-Variable-Management)
-- [ADR-027: Deployment Architecture](https://gitlab.com/jala-university1/cohort-5/ES.CSSD-245.GA.T2.26.M2/SD/group-b/grupo-2/-/wikis/Architecture/ADR/ADR-027-Deployment-Architecture)
-- [ADR-028: Quality Gates and Release Versioning](https://gitlab.com/jala-university1/cohort-5/ES.CSSD-245.GA.T2.26.M2/SD/group-b/grupo-2/-/wikis/Architecture/ADR/ADR-028-Quality-Gates-And-Release-Versioning)
-- [ADR-029: Ansible Deployment Strategy](https://gitlab.com/jala-university1/cohort-5/ES.CSSD-245.GA.T2.26.M2/SD/group-b/grupo-2/-/wikis/Architecture/ADR/ADR-029-Ansible-Deployment-Strategy)
-- [SP-24 through SP-28 (wiki)](https://gitlab.com/jala-university1/cohort-5/ES.CSSD-245.GA.T2.26.M2/SD/group-b/grupo-2/-/wikis/Methodology/Spikes-and-PoC)
-- [Ticket #12 (devops/tracking)](https://gitlab.com/jala-university1/cohort-5/ES.CSSD-245.GA.T2.26.M2/SD/group-b/grupo-2/devops/tracking/-/work_items/12)
+- ADR-025: Cloud Deployment with Ansible
+- ADR-026: Environment Variable Management
+- ADR-027: Deployment Architecture
+- ADR-028: Quality Gates and Release Versioning
+- ADR-029: Ansible Deployment Strategy
+- SP-24 through SP-28 (team wiki)
+- Ticket #12 (devops/tracking repository)
