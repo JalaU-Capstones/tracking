@@ -9,7 +9,7 @@
       - rabbitmq_container_name is defined
     fail_msg: >-
       roles/qatu-rabbitmq requires inventory variables from
-      inventories/<env>/group_vars/all/vars.yml.
+      the environment inventory vars.yml.
     quiet: true
   tags: [qatu-rabbitmq, preflight]
 

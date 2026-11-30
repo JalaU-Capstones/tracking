@@ -11,7 +11,7 @@
       - sonarqube_container_name is defined
     fail_msg: >-
       roles/sonarqube requires inventory variables from
-      inventories/<env>/group_vars/all/vars.yml. Load the
+      the environment inventory vars.yml. Load the
       inventory or run with -e.
     quiet: true
   tags: [sonarqube, preflight]

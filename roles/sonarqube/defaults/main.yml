@@ -4,7 +4,7 @@
 # sonarqube_web_context, sonarqube_container_name,
 # sonarqube_quality_gate_name, sonarqube_host_url,
 # qatu_edge_network, qatu_base_dir, qatu_group) live in
-# inventories/<env>/group_vars/all/vars.yml.
+# the environment inventory vars.yml.
 
 sonarqube_db_image: "postgres:17-alpine"
 sonarqube_db_container_name: "qatu-sonarqube-db"

@@ -4,10 +4,6 @@
 # client_internal_port, qatu_base_dir, qatu_group,
 # qatu_edge_network, qatu_net_network, frontend_url, api_url,
 # cors_allowed_origins, client_api_base_url) live in inventories/
-# <env>/group_vars/all/vars.yml.
+# the environment inventory vars.yml.
 
 qatu_client_config_dir: "{{ qatu_base_dir }}/client"
-frontend_url: "{{ frontend_url | default('') }}"
-api_url: "{{ api_url | default('') }}"
-client_api_base_url: "{{ client_api_base_url | default('/v1') }}"
-cors_allowed_origins: "{{ cors_allowed_origins | default(frontend_url | default('*')) }}"

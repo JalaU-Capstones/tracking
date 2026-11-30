@@ -78,10 +78,8 @@
   when: docker_install_enabled | bool
   tags: [docker, group]
 
-# Skips automatically when the vault keys are undefined, empty,
-# or equal to the placeholder "REPLACE". This makes public-only
-# runs (reverse-proxy nginx image, sonarqube/postgres Docker Hub
-# images) fully functional without registry credentials.
+# Registry authentication is disabled by default for public images.
+# Set ghcr_registry_required=true to enable it for private packages.
 #
 # reauthorize: false keeps the task idempotent (a second
 # consecutive playbook run reports changed=0 for this task). To
@@ -96,9 +94,20 @@
 # config file and re-run the docker role:
 #   ansible-playbook playbooks/deploy.yml --tags registry-login
 #
-# Recommendation: Use a GitHub PAT with read:packages scope
-# (fine-grained or classic) over broader tokens. Tokens are scoped
-# to a package/org and do not grant access to other resources.
+- name: Require valid credentials when registry authentication is enabled
+  ansible.builtin.assert:
+    that:
+      - vault_registry_username | default('') | length > 0
+      - vault_registry_token | default('') | length > 0
+      - vault_registry_username | default('') not in ['REPLACE', 'CHANGEME_GITHUB_USERNAME']
+      - vault_registry_token | default('') not in ['REPLACE', 'CHANGEME_GHCR_PAT_TOKEN']
+    fail_msg: >-
+      ghcr_registry_required is enabled, but valid vault_registry_username
+      and vault_registry_token values are not configured in Ansible Vault.
+    quiet: true
+  when: ghcr_registry_required | default(false) | bool
+  tags: [docker, registry-login]
+
 - name: Log in to the container registry
   community.docker.docker_login:
     registry: "{{ registry_host }}"
@@ -108,12 +117,7 @@
   no_log: true
   when:
     - docker_install_enabled | bool
-    - vault_registry_username is defined
-    - vault_registry_token is defined
-    - vault_registry_username | length > 0
-    - vault_registry_token | length > 0
-    - vault_registry_username != 'REPLACE'
-    - vault_registry_token != 'REPLACE'
+    - ghcr_registry_required | default(false) | bool
   tags: [docker, registry-login]
 
 - name: Ensure .docker directory exists for provisioner user
@@ -124,8 +128,7 @@
     group: "{{ ansible_user }}"
     mode: "0700"
   when:
-    - vault_registry_username is defined
-    - vault_registry_username != 'REPLACE'
+    - ghcr_registry_required | default(false) | bool
   tags: [docker, registry-login]
 
 - name: Copy Docker config to provisioner user
@@ -137,6 +140,5 @@
     group: "{{ ansible_user }}"
     mode: "0600"
   when:
-    - vault_registry_username is defined
-    - vault_registry_username != 'REPLACE'
+    - ghcr_registry_required | default(false) | bool
   tags: [docker, registry-login]

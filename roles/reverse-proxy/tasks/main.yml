@@ -15,7 +15,7 @@
       - api_url is defined
     fail_msg: >-
       roles/reverse-proxy requires inventory variables from
-      inventories/<env>/group_vars/all/vars.yml. Load the
+      the environment inventory vars.yml. Load the
       inventory or run with -e.
     quiet: true
   tags: [reverse-proxy, preflight]

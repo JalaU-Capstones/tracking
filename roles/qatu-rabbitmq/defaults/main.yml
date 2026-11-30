@@ -1,7 +1,7 @@
 ---
 # Role-private defaults. Environment-scoped vars
 # (rabbitmq_image, rabbitmq_container_name, qatu_backend_network,
-# qatu_base_dir, qatu_group) live in inventories/<env>/
+# qatu_base_dir, qatu_group) live in the environment inventory
 # group_vars/all/vars.yml.
 
 rabbitmq_config_dir: "{{ qatu_base_dir }}/rabbitmq"

@@ -7,7 +7,7 @@
       - qatu_base_dir is defined
     fail_msg: >-
       roles/common requires qatu_user, qatu_group, and
-      qatu_base_dir from inventories/<env>/group_vars/all.yml.
+      qatu_base_dir from the environment inventory vars.yml.
       Load the inventory (e.g., -i inventories/dev/hosts.yml)
       or run with -e to set them. Do not run this role
       standalone without them.

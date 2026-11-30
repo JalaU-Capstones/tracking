@@ -65,6 +65,9 @@ inventories/prod/group_vars/all/vault.yml
 Use `source scripts/load-env.sh` rather than sourcing `.env` directly:
 the helper exports assignments for Ansible's environment lookups. Quote
 values containing spaces, for example `SONARQUBE_QUALITY_GATE_NAME="Qatu Way"`.
+GHCR authentication is disabled by default for public images; set
+`GHCR_REGISTRY_REQUIRED=true` and provide registry credentials in Ansible
+Vault only when the configured images are private.
 
 Run the development deployment with:
 

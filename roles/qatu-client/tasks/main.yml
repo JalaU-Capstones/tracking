@@ -13,7 +13,7 @@
       - api_url is defined
     fail_msg: >-
       roles/qatu-client requires inventory variables from
-      inventories/<env>/group_vars/all/vars.yml.
+      the environment inventory vars.yml.
     quiet: true
   tags: [qatu-client, preflight]
 

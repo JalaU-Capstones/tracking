@@ -18,6 +18,7 @@ qatu_group: "{{ lookup('env', 'QATU_GROUP') | default('qatu', true) }}"
 
 # Container registry (GitHub Container Registry)
 registry_host: "{{ lookup('env', 'REGISTRY_HOST') | default('ghcr.io', true) }}"
+ghcr_registry_required: "{{ lookup('env', 'GHCR_REGISTRY_REQUIRED') | default('false', true) | bool }}"
 api_image: "{{ lookup('env', 'API_IMAGE') | default('ghcr.io/jalau-capstones/qatu-api:latest', true) }}"
 api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('latest', true) }}"
 client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capstones/qatu-client:latest', true) }}"
