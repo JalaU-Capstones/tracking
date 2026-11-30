@@ -7,14 +7,24 @@
 #   Stage 7.5 -> adds qatu-rabbitmq, qatu-api, qatu-client
 #
 # Run from the repo root:
-#   export USER_KEY_PATH="$HOME/.ssh/<target-user-key>"
+#   export USER_KEY_PATH="$HOME/.ssh/qatu-target"
 #   ansible-playbook -i inventories/dev/hosts.yml \
 #     playbooks/deploy.yml --ask-vault-pass
 
 - name: Deploy Qatu Marketplace
   hosts: qatu_servers
-  gather_facts: true
+  gather_facts: false
   become: true
+  pre_tasks:
+    - name: Validate bastion configuration
+      ansible.builtin.assert:
+        that:
+          - bastion_user | default('') | length > 0
+          - bastion_host | default('') | length > 0
+        fail_msg: "BASTION_USER and BASTION_HOST must be set in .env and exported before running Ansible."
+
+    - name: Gather host facts
+      ansible.builtin.setup:
   roles:
     - role: common
       tags: [common]

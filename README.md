@@ -43,6 +43,39 @@ Server:
 
 ---
 
+## Environment setup
+
+Create the operator environment file once, then load it before every
+Ansible command:
+
+```bash
+cp .env.example .env
+# Edit .env and set the target, bastion, domain, and image values.
+source scripts/load-env.sh
+```
+
+`.env` is gitignored and must never be committed. Secrets remain in the
+environment-specific encrypted Ansible Vault file:
+
+```text
+inventories/dev/group_vars/all/vault.yml
+inventories/prod/group_vars/all/vault.yml
+```
+
+Use `source scripts/load-env.sh` rather than sourcing `.env` directly:
+the helper exports assignments for Ansible's environment lookups. Quote
+values containing spaces, for example `SONARQUBE_QUALITY_GATE_NAME="Qatu Way"`.
+
+Run the development deployment with:
+
+```bash
+source scripts/load-env.sh
+ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
+  --ask-vault-pass
+```
+
+---
+
 ## Bastion access and operator workstation setup
 
 All SSH traffic to the dev server goes through the bastion
