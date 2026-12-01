@@ -102,8 +102,7 @@ ssh-keyscan -H <BASTION_HOST> >> ~/.ssh/known_hosts
 
 Do NOT base64-encode the keys for workstation use — they are
 already PEM. Base64 is only required when the keys are stored
-as CI/CD secrets (future CI path, not part of Phase 1
-or Phase 2).
+as CI/CD secrets.
 
 ### SSH config for the bastion hop
 
@@ -150,7 +149,7 @@ Add this to `~/.bashrc` (or `~/.zshrc`) if you run Ansible often.
 ## Vault setup (first time only)
 
 Server secrets (Supabase keys, JWT secret, database URL, RabbitMQ
-password, SonarQube DB password, registry credentials)
+password, and SonarQube DB password)
 live in an encrypted `ansible-vault` file at
 `inventories/dev/group_vars/all/vault.yml`.
 
@@ -198,10 +197,11 @@ ansible-vault edit \
   --vault-password-file ~/.vault-pass-qatu
 ```
 
-### Registry credentials
+### Optional registry credentials
 
-Use a GHCR **Personal Access Token** (read:packages scope) or a GitHub
-Actions token with package read permissions. Set:
+The deployed GHCR images are public, so registry credentials can remain
+unset. If package visibility changes, use a GHCR **Personal Access Token**
+(read:packages scope) and set:
 
 - `vault_registry_username` — your GitHub username or org bot account
 - `vault_registry_token` — the token value (classic PAT or fine-grained)
@@ -221,9 +221,9 @@ dig +short <PUBLIC_HOSTNAME>
 ```
 
 Expected: `<TARGET_HOST_IP>` (or your assigned IP). If empty,
-the DNS A record has not been configured yet. Phase 1
-still runs (all containers start) but SonarQube will not be
-reachable from CI runners until DNS resolves.
+the DNS A record has not been configured yet. Containers can
+start, but public application and SonarQube endpoints will not
+be reachable until DNS resolves.
 
 ### 1. Bastion + ProxyJump chain
 
@@ -271,24 +271,16 @@ curl -sI --connect-timeout 3 --max-time 5 \
   http://<TARGET_HOST_IP> | head -1
 ```
 
-Before Phase 1, this will time out (nginx not installed yet).
-After Phase 1, `http://<TARGET_HOST_IP>` should return an HTTP response
+Before deployment, this will time out (nginx not installed yet).
+After deployment, `http://<TARGET_HOST_IP>` should return an HTTP response
 from `qatu-lb` on port 80 (TLS termination is handled externally by
-the gateway). If it still times out after Phase 1, the
+the gateway). If it still times out after deployment, the
 firewall may be blocking inbound port 80.
 
-### 7. Registry token (Phase 2 only)
+### 7. Registry access (public GHCR images)
 
-```bash
-echo "$vault_registry_token" | \
-  docker login ghcr.io \
-    --username "$vault_registry_username" \
-    --password-stdin
-```
-
-Run from your workstation (not the server). Expected:
-`Login Succeeded`. If it fails, the token is expired or lacks
-`read:packages` scope — regenerate it in GitHub.
+The published GHCR images are public; registry login is not required
+unless the package visibility changes.
 
 ### 8. Vault readable
 
@@ -311,97 +303,32 @@ ansible-vault view \
 ```
 
 Expected: `0`. If any `REPLACE` remains, edit the vault
-(`ansible-vault edit ...`) and fill in real values before Phase 1.
+(`ansible-vault edit ...`) and fill in real values before deployment.
 
-Minimum required for Phase 1:
-
-- `vault_sonarqube_db_password`
-
-Full Phase 2 additionally needs:
+Required for application deployment:
 
 - `vault_qatu_jwt_secret`
-- `vault_database_url`
+- `vault_database_url` (Supabase Cloud connection string)
 - `vault_supabase_url`, `vault_supabase_anon_key`,
   `vault_supabase_service_role_key`,
   `vault_supabase_storage_public_url`
 - `vault_google_client_id`, `vault_google_client_secret`
-- `vault_public_app_url` (optional, leave blank if unused)
 - `vault_rabbitmq_default_user`, `vault_rabbitmq_default_pass`
-- `vault_registry_username`, `vault_registry_token`
 
-> **Note:** Before running Phase 2, ensure that all variables from `api/.env.example` and `client/.env.example` are fully populated in your `vault.yml`.
+Required for SonarQube:
+- `vault_sonarqube_db_password`
+
+`vault_public_app_url` is optional and should remain empty when Cloud Storage
+URLs are used directly. The client image also needs `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY` as GitHub repository variables or GitLab CI/CD
+variables at build time.
 
 ---
 
 ## Deploy
 
-Deployment is split into two phases because the qatu-api and
-qatu-client container images are not published until the
-backend (v2.1.0) and frontend (v2.0.0) release tickets are
-completed. SonarQube has no such dependency and MUST be
-online first so that the release tag pipelines can pass the
-"Qatu Way" quality gate.
-
-### Phase 1 — Deploy SonarQube (run first, today)
-
-```bash
-export USER_KEY_PATH="$HOME/.ssh/qatu-target"
-ansible-playbook \
-  -i inventories/dev/hosts.yml \
-  playbooks/deploy-sonarqube.yml \
-  --vault-password-file ~/.vault-pass-qatu
-```
-
-Note: the `common` role removes `python3-docker` from apt and
-installs the Python `docker` SDK via pip instead. On Ubuntu 24.04
-and 26.04 pip uses `--break-system-packages`; on 22.04 it does
-not. This makes the role work on all three Ubuntu LTS versions.
-
-Runs four roles in order:
-
-1. `common` — apt cache, base packages, `qatu` user/group,
-   `/opt/qatu` tree.
-2. `docker` — Docker Engine + Compose v2 via apt (never snap),
-   private registry login (if vault keys are populated).
-3. `reverse-proxy` — `qatu-edge` network, `qatu-lb` nginx on host
-   port 80 (TLS termination handled by an external gateway).
-4. `sonarqube` — SonarQube 10.7-community + dedicated
-   Postgres on `qatu-sonarqube-net`, bound to host port 9000.
-
-Subdomain-to-port mapping (L4 forwarding via gateway):
-
-- `https://dev.<PUBLIC_HOSTNAME>` -> VM port 80 (`qatu-lb` -> `qatu-client:8080`)
-- `https://devapi.<PUBLIC_HOSTNAME>` -> VM port 5000 (`qatu-api:3000`)
-- `https://sonar.<PUBLIC_HOSTNAME>` -> VM port 9000 (`qatu-sonarqube:9000`)
-
-All four roles use Docker Hub images only. No private
-registry pull. Safe to run today.
-
-### After Phase 1 — one-time SonarQube setup (operator)
-
-Browse to `https://sonar.<PUBLIC_HOSTNAME>/` and complete:
-
-1. Log in as `admin` / `admin`, rotate the password.
-2. Create local projects `qatu-api` and `qatu-client`
-   (Branch: main).
-3. Create Quality Gate "Qatu Way" with the 7 conditions
-   (list in the "Pre-provisioned operator actions" subsection
-   below).
-4. Set "Qatu Way" as the default gate.
-5. Generate an analysis token for each project.
-6. Store in each project's CI/CD variables:
-   - `SONAR_HOST_URL=https://sonar.<PUBLIC_HOSTNAME>/`
-   - `SONAR_TOKEN=<token>` (masked, protected)
-7. Notify backend and frontend owners that SonarQube is ready.
-
-### Phase 2 — Deploy the full application stack (after release tickets)
-
-Prerequisite: `ghcr.io/jalau-capstones/qatu-api:latest` and
-`ghcr.io/jalau-capstones/qatu-client:latest` must be published to GHCR.
-
-> **Client CI requirement:** `VITE_API_BASE_URL` must be set in the Client CI/CD variables to `https://devapi.<PUBLIC_HOSTNAME>/v1` (or `https://api.<PUBLIC_HOSTNAME>/v1` for prod) so the static frontend build points to the correct API.
-
-Verify:
+Publish the API and client images before deployment. GHCR is public, so
+operators do not need to configure registry login.
 
 ```bash
 docker manifest inspect \
@@ -412,10 +339,14 @@ docker manifest inspect \
   > /dev/null && echo "client OK"
 ```
 
-Both must print OK. If not, wait for the release tickets to
-complete their tag pipelines.
+Both must print OK. If not, publish the images before deployment.
 
-Then run the full playbook:
+Set `DEPLOY_MODE=production` in the rendered API environment and ensure the
+Ansible Vault contains the Supabase Cloud connection string, URL, and keys.
+The client image must be built with `VITE_API_BASE_URL=/v1` and the Cloud
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+
+Run the full deployment playbook:
 
 ```bash
 ansible-playbook \
@@ -424,12 +355,20 @@ ansible-playbook \
   --vault-password-file ~/.vault-pass-qatu
 ```
 
-Runs all 7 roles: `common`, `docker`, `reverse-proxy`,
+The playbook runs all 7 roles: `common`, `docker`, `reverse-proxy`,
 `sonarqube`, `qatu-rabbitmq`, `qatu-api`, `qatu-client`.
 
-Phase 2 is ADDITIVE: the first 4 roles will report
-`changed=0` (they are idempotent). No rollback or teardown of
-Phase 1 is needed.
+The SonarQube-only playbook is available for operating or repairing
+SonarQube independently:
+
+```bash
+ansible-playbook -i inventories/dev/hosts.yml \
+  playbooks/deploy-sonarqube.yml \
+  --vault-password-file ~/.vault-pass-qatu
+```
+
+Note: on Ubuntu 24.04 and 26.04, the `common` role installs the Python Docker
+SDK with `--break-system-packages`; Ubuntu 22.04 does not need that option.
 
 ### Pre-provisioned operator actions
 
@@ -469,7 +408,7 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 Tagged runs assume the network-owning roles (reverse-proxy
 creates `qatu-edge`, qatu-rabbitmq creates `qatu-backend`,
 qatu-api creates `qatu-net`) have run at least once. On a
-fresh server, run Phase 1 first, then Phase 2.
+fresh server, run the full playbook first.
 
 ---
 
@@ -604,18 +543,18 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | SonarQube pre-flight fails with "gate not found" | Manual provisioning not completed | Follow the "Pre-provisioned operator actions" section |
 | `qatu-api` fails health check | Migrations still running or DB unreachable | `ssh qatu-dev "docker logs qatu-api --tail 100"` |
 | Idempotency run reports `changed > 0` | Usually a template diff | Inspect the specific task's `changed` output; fix the template |
-| `docker manifest inspect` on api:latest returns `manifest unknown` | Phase 2 attempted before the backend release ticket completed | Wait for the image to be published to GHCR; verify with `docker manifest inspect ghcr.io/jalau-capstones/qatu-api:latest` |
+| `docker manifest inspect` on api:latest returns `manifest unknown` | The API image has not been published | Publish the API image to GHCR, then verify with `docker manifest inspect ghcr.io/jalau-capstones/qatu-api:latest` |
 | `docker manifest inspect` fails with `denied` | The user's Docker config was not updated | Run the docker role again (it copies `/root/.docker/config.json` to the user). |
 | SonarQube `/api/system/status` returns DOWN | Postgres backend unreachable or still starting | `ssh qatu-dev "docker logs qatu-sonarqube-db --tail 50"` and `ssh qatu-dev "docker logs qatu-sonarqube --tail 50"` |
-| Phase 1 reports `Unable to find image 'qatu-client' locally` | deploy-sonarqube.yml was run but somehow included qatu-client (operator error or wrong playbook) | Confirm the command used `playbooks/deploy-sonarqube.yml`, not `playbooks/deploy.yml` |
-| Second Phase 1 run reports `changed > 0` for `docker` role | `docker_login` reauthorized (token changed) | Expected only when the vault token was rotated; otherwise inspect `docker config` on target |
+| SonarQube-only playbook reports `Unable to find image 'qatu-client' locally` | The wrong playbook was run or the SonarQube playbook changed unexpectedly | Confirm the command used `playbooks/deploy-sonarqube.yml`, not `playbooks/deploy.yml` |
+| A repeated deploy reports `changed > 0` for `docker` role | Docker registry login was refreshed or a package changed | Inspect the task output; public GHCR images do not normally require login |
 | Direct SSH to bastion prints "This account is currently not available." | Bastion is jump-only (no login shell). Expected. | Use `ssh qatu-dev` instead; the ProxyJump in `~/.ssh/config` routes through the bastion automatically. |
 | `apt install` fails on Ubuntu 26.04 with "Unable to locate package python3-docker" | `python3-docker` removed from `common_packages`; SDK is pip-installed | Expected. The pip fallback in `roles/common/tasks/main.yml` handles it. |
 | Docker apt repo 404 (missing distro entry for 26.04) | Docker has not published a repo for 26.04's codename | `docker_apt_distro_codename` is already overridden to `noble` in `vars.yml`; the warn task confirms it is in effect. Remove the override once Docker adds 26.04. |
-| `dig +short <PUBLIC_HOSTNAME>` returns nothing | DNS A record not configured | Configure the DNS record. Phase 1 still runs; SonarQube runners in Phase 2 will fail until DNS resolves. |
+| `dig +short <PUBLIC_HOSTNAME>` returns nothing | DNS A record not configured | Configure the DNS record before relying on public application or SonarQube endpoints. |
 | `ansible-vault view` fails with "Decryption failed" | Wrong vault password or file corrupted | Confirm `~/.vault-pass-qatu` is the same file used when encrypting. Re-create from password manager backup. |
 | `ansible-playbook --syntax-check` fails with "the role 'X' was not found" in CI | World-writable CI directory causes Ansible to ignore `ansible.cfg` | Ensure `ANSIBLE_CONFIG` is set as a CI/CD variable |
-| `qatu-lb` status is `(unhealthy)` | Healthcheck hit `/` which proxied to missing `qatu-client` in Phase 1 | Fixed in Stage 7.10: healthcheck now hits `/health` (dedicated 200 endpoint). |
+| `qatu-lb` status is `(unhealthy)` | Load balancer health check failed | Inspect `docker logs qatu-lb` and confirm the `/health` endpoint responds locally. |
 | Gateway returns 502 Bad Gateway | Gateway cannot reach the target host port (80, 5000, or 9000) | Verify `docker ps` and confirm the service is bound to its expected host port (`80`, `5000`, `9000`). |
 
 ---
@@ -643,8 +582,8 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 │       ├── hosts.yml                  # <TARGET_HOST_IP>
 │       └── group_vars/all/{vars.yml, vault.yml.example}
 ├── playbooks/
-│   ├── deploy.yml                # Phase 2 (full stack)
-│   ├── deploy-sonarqube.yml      # Phase 1 (SonarQube only)
+│   ├── deploy.yml                # Full application stack
+│   ├── deploy-sonarqube.yml      # SonarQube only
 │   ├── ci-mock.yml               # Lab W4
 │   ├── install-docker.yml        # Lab W4
 │   └── postgres-sonarqube.yml   # Lab W4

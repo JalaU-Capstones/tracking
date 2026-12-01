@@ -9,9 +9,10 @@ services:
     container_name: {{ client_container_name }}
     restart: unless-stopped
     environment:
+      - DEPLOY_MODE=production
+      - NODE_ENV=production
       - FRONTEND_URL={{ frontend_url }}
       - API_URL={{ api_url }}
-      - VITE_API_BASE_URL={{ client_api_base_url | default('/v1') }}
       - CORS_ORIGINS={{ cors_allowed_origins | default(frontend_url) }}
     expose:
       - "{{ client_internal_port }}"

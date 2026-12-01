@@ -59,7 +59,6 @@ public_hostname: "{{ lookup('env', 'PUBLIC_HOSTNAME') }}"
 frontend_url: "{{ lookup('env', 'FRONTEND_URL') | default('https://' ~ public_hostname, true) }}"
 api_url: "{{ lookup('env', 'API_URL') | default('https://api.' ~ public_hostname, true) }}"
 cors_allowed_origins: "{{ lookup('env', 'CORS_ALLOWED_ORIGINS') | default(frontend_url, true) }}"
-client_api_base_url: "{{ lookup('env', 'VITE_API_BASE_URL') | default(api_url ~ '/v1', true) }}"
 
 # Ubuntu 26.04's codename is not yet in Docker's apt repository
 # (which currently publishes noble for 24.04). Use noble as the
