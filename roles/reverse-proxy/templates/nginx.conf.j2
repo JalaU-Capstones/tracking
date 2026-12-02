@@ -8,7 +8,7 @@ http {
     resolver_timeout 5s;
 
     server {
-        listen {{ client_host_port }};
+        listen {{ lb_http_port }};
         server_name {{ public_hostname }} _;
 
         client_max_body_size 100M;
@@ -19,6 +19,15 @@ http {
             return 200 "OK\n";
         }
 
+        # `/v1/*` explicit passthrough. Under the L4 topology, the gateway
+        # forwards the API subdomain directly to the API container's host
+        # port (5000). This block handles the SAME-ORIGIN case: the client
+        # SPA is built with VITE_API_BASE_URL=/v1, so browsers on the
+        # frontend origin issue `/v1/*` requests that arrive here and are
+        # proxied to the client container, whose nginx serves the SPA. The
+        # CORS block below is a no-op unless its toggle is set to true in
+        # the environment inventory; leaving it in place
+        # preserves that fallback toggle.
         location /v1/ {
             set $client_upstream "http://{{ client_container_name }}:{{ client_internal_port }}";
             proxy_pass $client_upstream$request_uri;

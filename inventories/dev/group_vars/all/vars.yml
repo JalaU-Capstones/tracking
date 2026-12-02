@@ -49,6 +49,10 @@ lb_http_port: "{{ lookup('env', 'LB_HTTP_PORT') | default('80', true) }}"
 # the lb nginx template and by Stage 7.5 roles).
 client_container_name: "{{ lookup('env', 'CLIENT_CONTAINER_NAME') | default('qatu-client', true) }}"
 client_internal_port: "{{ lookup('env', 'CLIENT_INTERNAL_PORT') | default('8080', true) }}"
+# Deprecated: the client container now uses `expose` on
+# `client_internal_port`; the LB publishes `lb_http_port`. This variable
+# is retained for backward compatibility with external references. New
+# templates MUST NOT use `client_host_port`.
 client_host_port: "{{ lookup('env', 'CLIENT_HOST_PORT') | default('80', true) }}"
 api_container_name: "{{ lookup('env', 'API_CONTAINER_NAME') | default('qatu-api', true) }}"
 api_internal_port: "{{ lookup('env', 'API_INTERNAL_PORT') | default('3000', true) }}"
