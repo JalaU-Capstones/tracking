@@ -30,8 +30,7 @@ Workstation (operator):
 - ansible-lint >= 24 (`ansible-lint --version`)
 - yamllint >= 1.32 (`yamllint --version`)
 - The two PEM-format SSH private keys for bastion and target
-  (`-----BEGIN OPENSSH PRIVATE KEY----- ... -----END OPENSSH
-  PRIVATE KEY-----`)
+  (`-----BEGIN <TYPE> PRIVATE KEY----- ... -----END <TYPE> PRIVATE KEY-----`)
 
 Server:
 
@@ -69,6 +68,12 @@ GHCR authentication is disabled by default for public images; set
 `GHCR_REGISTRY_REQUIRED=true` and provide registry credentials in Ansible
 Vault only when the configured images are private.
 
+`FRONTEND_URL`, `API_URL`, and `SONAR_HOST_URL` are **required** in `.env`
+for any deployment whose live subdomains differ from the dot-separated
+defaults in `vars.yml`. The `.env.example` file lists all three. Exact
+hostnames MUST NOT be committed — they belong in the operator's local
+`.env` only (already gitignored).
+
 Run the development deployment with:
 
 ```bash
@@ -88,8 +93,8 @@ The dev server is at `<TARGET_HOST_IP>` on the internal network.
 ### Place the PEM keys
 
 You need two private keys in PEM format
-(each begins with `-----BEGIN OPENSSH PRIVATE KEY-----` and ends
-with `-----END OPENSSH PRIVATE KEY-----`). Save each key verbatim
+(each begins with `-----BEGIN <TYPE> PRIVATE KEY-----` and ends
+with `-----END <TYPE> PRIVATE KEY-----`). Save each key verbatim
 to the paths referenced by `~/.ssh/config`:
 
 ```bash
@@ -435,24 +440,30 @@ Expected running containers (all `Up`):
 ### Public endpoints
 
 Public traffic hits the gateway over HTTPS, which
-terminates TLS and L4-forwards each subdomain to its VM host port:
+terminates TLS and L4-forwards each endpoint to its VM host port:
 
-- `https://dev.<PUBLIC_HOSTNAME>` -> VM port 80 (Client via `qatu-lb`)
-- `https://devapi.<PUBLIC_HOSTNAME>` -> VM port 5000 (API)
-- `https://sonar.<PUBLIC_HOSTNAME>` -> VM port 9000 (SonarQube)
+- `${FRONTEND_URL}`       -> VM port 80 (Client via `qatu-lb`)
+- `${API_URL}`            -> VM port 5000 (API)
+- `${SONAR_HOST_URL}`     -> VM port 9000 (SonarQube, dev only)
+
+> The exact subdomain pattern (dot, hyphen, or other) is **deployment-specific**.
+> The defaults in `vars.yml` are illustrative fallbacks only — operators MUST set
+> `FRONTEND_URL`, `API_URL`, and `SONAR_HOST_URL` explicitly in `.env`. See
+> "Environment setup" for the variable names.
 
 ```bash
+# Values come from .env after running: source scripts/load-env.sh
 # Client health (port 80)
-curl -sI https://dev.<PUBLIC_HOSTNAME>/health | head -3
+curl -sI "${FRONTEND_URL%/}/health" | head -3
 
 # Client SPA (port 80)
-curl -sI https://dev.<PUBLIC_HOSTNAME>/ | head -3
+curl -sI "${FRONTEND_URL%/}/" | head -3
 
 # API health (port 5000)
-curl -s https://devapi.<PUBLIC_HOSTNAME>/v1/health
+curl -s "${API_URL%/}/v1/health"
 
 # SonarQube system status (port 9000)
-curl -s https://sonar.<PUBLIC_HOSTNAME>/api/system/status
+curl -s "${SONAR_HOST_URL%/}/api/system/status"
 ```
 
 ### Admin interfaces (not publicly exposed)
