@@ -22,14 +22,15 @@ vault_supabase_url: "CHANGEME_SUPABASE_URL"
 vault_supabase_anon_key: "CHANGEME_SUPABASE_ANON_KEY"
 vault_supabase_service_role_key: "CHANGEME_SUPABASE_SERVICE_ROLE_KEY"
 vault_supabase_storage_bucket: "avatars"
-# Production Cloud URL: https://<project>.supabase.co/storage/v1/object/public
+# Cloud URL used by the API; Ansible derives the client proxy host from it
+# unless DEV_SUPABASE_STORAGE_HOST is explicitly set in the environment.
 vault_supabase_storage_public_url: "CHANGEME_SUPABASE_STORAGE_PUBLIC_URL"
 
 # Google OAuth
 vault_google_client_id: "CHANGEME_GOOGLE_CLIENT_ID"
 vault_google_client_secret: "CHANGEME_GOOGLE_CLIENT_SECRET"
 
-# Public App URL (optional, e.g. https://<PUBLIC_HOSTNAME> or leave blank)
+# Public App URL override (optional; blank uses the environment's FRONTEND_URL)
 vault_public_app_url: ""
 
 # RabbitMQ credentials

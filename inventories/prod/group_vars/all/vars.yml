@@ -53,6 +53,12 @@ api_container_name: "{{ lookup('env', 'API_CONTAINER_NAME') | default('qatu-api'
 api_internal_port: "{{ lookup('env', 'API_INTERNAL_PORT') | default('3000', true) }}"
 api_host_port: "{{ lookup('env', 'API_HOST_PORT') | default('5000', true) }}"
 
+# Runtime Nginx storage proxy target. An explicit environment value overrides
+# the hostname derived from the encrypted Supabase Storage public URL.
+client_supabase_storage_host: >-
+  {{ lookup('env', 'PROD_SUPABASE_STORAGE_HOST')
+  | default(vault_supabase_storage_public_url | urlsplit('hostname'), true) }}
+
 # Public hostname & CORS/URL variables (L4 subdomain routing)
 public_hostname: "{{ lookup('env', 'PUBLIC_HOSTNAME') }}"
 frontend_url: "{{ lookup('env', 'FRONTEND_URL') | default('https://' ~ public_hostname, true) }}"

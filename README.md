@@ -433,9 +433,20 @@ Required only in the dev vault for SonarQube:
 
 The production vault has no SonarQube-specific requirements.
 
-`vault_public_app_url` is optional and should remain empty when Cloud Storage
-URLs are used directly. The Supabase anon key is public client configuration;
-the service-role key and all other backend credentials remain backend-only.
+`vault_public_app_url` is an optional override for the public SPA origin used
+by image URLs. When empty, the API deployment uses the selected inventory's
+`FRONTEND_URL` (or its `PUBLIC_HOSTNAME`-derived default), keeping dev and
+production image URLs on their corresponding client origins. The Supabase
+anon key is public client configuration; the service-role key and all other
+backend credentials remain backend-only.
+
+The client Storage proxy receives `SUPABASE_STORAGE_HOST` at runtime. For
+inventory-specific overrides, set `DEV_SUPABASE_STORAGE_HOST` or
+`PROD_SUPABASE_STORAGE_HOST` in `.env`; each must be a hostname only. When
+empty, the corresponding inventory derives the target from its encrypted
+`vault_supabase_storage_public_url`, so a dev override cannot leak into prod.
+The client image validates the hostname at startup, and changing the target
+does not require rebuilding the image.
 
 ---
 
@@ -458,7 +469,10 @@ Both must print OK. If not, publish the images before deployment.
 Set `DEPLOY_MODE=production` in the rendered API environment and ensure the
 environment-specific Ansible Vault contains the Supabase Cloud connection
 string, URL, and keys. The `qatu-client` container receives only
-`VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`.
+`VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`, plus
+the runtime-only `SUPABASE_STORAGE_HOST` derived from the storage URL in the
+selected encrypted vault (or overridden by its environment-specific `.env`
+variable).
 At startup, `docker/40-generate-config.sh` writes these values to
 `/usr/share/nginx/html/config.js` as `window.APP_CONFIG`. Updating these
 container environment variables does not require rebuilding the client image.
