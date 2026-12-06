@@ -2,8 +2,8 @@
 
 Release engineering, CI/CD, and infrastructure-as-code for the
 api and client repositories. Ansible playbooks deploy both
-applications, SonarQube, and a shared reverse proxy to the
-target server.
+applications and a shared reverse proxy to dev and prod.
+SonarQube is deployed only in dev.
 
 ## Contents
 
@@ -40,20 +40,29 @@ Server:
   overridden to noble for 26.04 — see `docker_apt_distro_codename`
   in `inventories/dev/group_vars/all/vars.yml`)
 - The provisioning user has passwordless sudo
-- Inbound TCP 80 open from the gateway (TLS termination on port 443 is handled externally by the gateway)
+- SSH (TCP 22) reachable from the bastion; gateway L4 traffic can reach
+  TCP 80 and 5000 as required for the selected environment. Port 9000
+  is for the dev-only SonarQube service and is not required in prod.
+
+SonarQube (`qatu-sonarqube`, `qatu-sonarqube-db`, and port 9000) is
+development-only. Production does not require SonarQube provisioning,
+credentials, access, or firewall rules.
 
 ---
 
 ## Environment setup
 
-Create the operator environment file once, then load it before every
-Ansible command:
+Create the operator environment file once. Load it in a command subshell
+when running Ansible so its values are scoped to that command:
 
 ```bash
 cp .env.example .env
 # Edit .env and set the target, bastion, domain, and image values.
-source scripts/load-env.sh
 ```
+
+Use the `bash -c 'source scripts/load-env.sh && ...'` pattern shown for
+the dev and prod playbook commands below; do not rely on a separately
+sourced shell retaining values in another terminal.
 
 `.env` is gitignored and must never be committed. Secrets remain in the
 environment-specific Ansible Vault file:
@@ -66,33 +75,38 @@ inventories/prod/group_vars/all/vault.yml
 Use `source scripts/load-env.sh` rather than sourcing `.env` directly:
 the helper exports assignments for Ansible's environment lookups. Quote
 values containing spaces, for example `SONARQUBE_QUALITY_GATE_NAME="Qatu Way"`.
+Set `TARGET_HOST_IP`, `TARGET_SSH_USER`, and any URL values to the
+environment selected by the inventory; use `<DEV_TARGET_IP>` for dev or
+`<PROD_TARGET_IP>` for prod. Do not deploy one inventory using another
+environment's target or vault.
 GHCR authentication is disabled by default for public images; set
 `GHCR_REGISTRY_REQUIRED=true` and provide registry credentials in Ansible
 Vault only when the configured images are private.
 
-`FRONTEND_URL`, `API_URL`, and `SONAR_HOST_URL` should be set in `.env`
-when a deployment's live hostnames differ from the defaults in its
-inventory. `VITE_API_BASE_URL` defaults to `/v1`, which is appropriate
+`FRONTEND_URL` and `API_URL` should be set in `.env` when the selected
+environment's live hostnames differ from its inventory defaults.
+`SONAR_HOST_URL` is dev-only: a non-empty value overrides
+`https://sonar.<PUBLIC_HOSTNAME>/`; when blank, that default is used.
+Do not configure or require a SonarQube URL for prod.
+`VITE_API_BASE_URL` defaults to `/v1`, which is appropriate
 when the client and reverse proxy serve the API on the same origin.
 `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` may be set as runtime
 overrides; if blank, the deployment uses `vault_supabase_url` and
 `vault_supabase_anon_key` from that environment's vault. Exact hostnames
 and local overrides belong in the gitignored `.env`.
 
-Run either deployment after selecting the matching inventory:
+Run deployment commands in a subshell so `scripts/load-env.sh` exports
+the `.env` values only for that command. Configure `.env` for dev first:
 
 ```bash
-source scripts/load-env.sh
-ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
-  --ask-vault-pass
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
 ```
 
-For production, use the production inventory and production vault:
+For production, update `.env` for prod, then use the production inventory
+and production vault. This deployment does not run SonarQube tasks:
 
 ```bash
-source scripts/load-env.sh
-ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml \
-  --ask-vault-pass
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
 ```
 
 ### Dual-CI
@@ -109,9 +123,9 @@ runners enabled, including online Linux runners.
 
 ## Bastion access and operator workstation setup
 
-All SSH traffic to the dev server goes through the bastion
-at `<BASTION_HOST>` (set in `inventories/<env>/group_vars/all/vars.yml`).
-The dev server is at `<TARGET_HOST_IP>` on the internal network.
+SSH access to either target goes through the bastion at `<BASTION_HOST>`.
+The dev and prod targets use their respective internal addresses,
+`<DEV_TARGET_IP>` and `<PROD_TARGET_IP>`.
 
 ### Place the PEM keys
 
@@ -143,24 +157,42 @@ Host <BASTION_HOST>
     IdentitiesOnly yes
 
 Host qatu-dev
-    HostName <TARGET_HOST_IP>
+    HostName <DEV_TARGET_IP>
+    User <TARGET_SSH_USER>
+    IdentityFile ~/.ssh/qatu-target
+    ProxyJump <BASTION_HOST>
+
+Host qatu-prod
+    HostName <PROD_TARGET_IP>
     User <TARGET_SSH_USER>
     IdentityFile ~/.ssh/qatu-target
     ProxyJump <BASTION_HOST>
 ```
 
+For a one-off connection without these host aliases, use the same
+ProxyJump pattern with the appropriate environment's target:
+
+```bash
+ssh -i "<user-key>" \
+  -J "<bastion-user>@<bastion-host>" \
+  "<target-user>@<target-ip>" "hostname && whoami"
+```
+
 ### Smoke test
 
 ```bash
+# Run the command matching the selected environment.
 ssh qatu-dev "hostname && whoami"
+ssh qatu-prod "hostname && whoami"
 ```
 
-Expected: the server hostname, then `<TARGET_SSH_USER>`.
+Run the command for the environment being deployed. Expected: that
+target's hostname, then `<TARGET_SSH_USER>`.
 
 Note: connecting directly to the bastion with a login shell
 may print "This account is currently not available." — the bastion
 is typically jump-only. ProxyJump works without a bastion shell.
-Always use `ssh qatu-dev`; never shell into the bastion directly.
+Use `ssh qatu-dev` or `ssh qatu-prod`; never shell into the bastion directly.
 
 ### Environment variable for Ansible
 
@@ -176,9 +208,10 @@ Add this to `~/.bashrc` (or `~/.zshrc`) if you run Ansible often.
 
 ## Vault setup (first time only)
 
-Server secrets (Supabase keys, JWT secret, database URL, RabbitMQ
-password, and SonarQube DB password) live in separate encrypted
-`ansible-vault` files for dev and prod.
+Application secrets (Supabase keys, JWT secret, database URL, and
+RabbitMQ password) live in separate encrypted `ansible-vault` files
+for dev and prod. The SonarQube DB password is required only in the
+dev vault; SonarQube is not deployed to production.
 
 The encrypted vault is **NOT committed to git** — each operator
 maintains their own copy on their workstation. The repository
@@ -223,6 +256,18 @@ ansible-vault encrypt \
   --vault-password-file ~/.vault-pass-qatu
 ```
 
+SonarQube provisioning and maintenance use the dev inventory and dev
+vault only:
+
+```bash
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy-sonarqube.yml --vault-password-file ~/.vault-pass-qatu'
+```
+
+Do not provision SonarQube, its database password, or access to port 9000
+in production. The SonarQube-only playbook is guarded by
+`sonarqube_enabled`; it skips all deployment tasks when the selected
+inventory disables the service.
+
 Verify both vaults are readable and do not contain placeholders before
 deployment:
 
@@ -264,55 +309,64 @@ Run ALL of these checks from the operator workstation BEFORE
 running any ansible-playbook. Each failure has a specific
 fix in the Troubleshooting section below.
 
-### 0. DNS resolves to the dev server (informational)
+### 0. DNS resolves to the selected environment (informational)
 
 ```bash
 dig +short <PUBLIC_HOSTNAME>
 ```
 
-Expected: `<TARGET_HOST_IP>` (or your assigned IP). If empty,
-the DNS A record has not been configured yet. Containers can
-start, but public application and SonarQube endpoints will not
-be reachable until DNS resolves.
+Expected: the selected environment's `<TARGET_HOST_IP>`. If empty,
+the DNS A record has not been configured yet. Containers can start,
+but public application endpoints will not be reachable until DNS resolves.
+The SonarQube hostname is relevant only to dev.
 
-### 1. Bastion + ProxyJump chain
+### 1. Bastion + ProxyJump chain for the selected environment
 
 ```bash
 ssh qatu-dev "hostname && whoami"
+ssh qatu-prod "hostname && whoami"
 ```
 
-Expected: server hostname, then `<TARGET_SSH_USER>`. (The bastion
-itself is jump-only and will reject a direct shell — that is not an error.)
+Run the command for the selected environment. Expected: its server
+hostname, then `<TARGET_SSH_USER>`. The bastion itself is jump-only and
+will reject a direct shell; that is not an error.
 
-### 3. Passwordless sudo
+### 2. Passwordless sudo
 
 ```bash
+# Run the command matching the selected environment.
 ssh qatu-dev "sudo -n true && echo SUDO_OK"
+ssh qatu-prod "sudo -n true && echo SUDO_OK"
 ```
 
-Expected: `SUDO_OK`. If this fails, passwordless sudo has not been
-provisioned for `<TARGET_SSH_USER>` — request it before proceeding.
+Expected: `SUDO_OK` for the selected environment. If this fails,
+passwordless sudo has not been provisioned for `<TARGET_SSH_USER>` —
+request it before proceeding.
 
-### 4. Target OS
+### 3. Target OS
 
 ```bash
+# Run the command matching the selected environment.
 ssh qatu-dev "lsb_release -ds"
+ssh qatu-prod "lsb_release -ds"
 ```
 
 Expected: `Ubuntu 22.04 LTS`, `Ubuntu 24.04 LTS`, or `Ubuntu 26.04.1 LTS`.
 Other versions are not supported.
 
-### 5. Target resource budget
+### 4. Target resource budget
 
 ```bash
+# Run the command matching the selected environment.
 ssh qatu-dev "free -h && nproc && df -h /"
+ssh qatu-prod "free -h && nproc && df -h /"
 ```
 
-Expected: at least 4 GB RAM (SonarQube JVM + Elasticsearch
-need ~2 GB alone), at least 2 CPUs, at least 20 GB free on `/`.
-If RAM is under 4 GB, SonarQube may OOM-kill during startup.
+Expected: at least 2 CPUs and at least 20 GB free on `/`. Dev should
+have at least 4 GB RAM because SonarQube's JVM and Elasticsearch need
+about 2 GB; production does not run SonarQube.
 
-### 6. Firewall ingress (informational)
+### 5. Firewall ingress (informational)
 
 From your workstation:
 
@@ -325,14 +379,17 @@ Before deployment, this will time out (nginx not installed yet).
 After deployment, `http://<TARGET_HOST_IP>` should return an HTTP response
 from `qatu-lb` on port 80 (TLS termination is handled externally by
 the gateway). If it still times out after deployment, the
-firewall may be blocking inbound port 80.
+firewall may be blocking gateway traffic. Also verify the gateway can
+reach host port 5000 (API). Only dev requires the gateway path to port 9000
+for SonarQube. Keep SSH restricted to the bastion and do not open port
+15672; host firewall rules are managed outside Ansible.
 
-### 7. Registry access (public GHCR images)
+### 6. Registry access (public GHCR images)
 
 The published GHCR images are public; registry login is not required
 unless the package visibility changes.
 
-### 8. Vault readable and complete
+### 7. Vault readable and complete
 
 ```bash
 ansible-vault view \
@@ -371,8 +428,10 @@ Required for application deployment:
 - `vault_google_client_id`, `vault_google_client_secret`
 - `vault_rabbitmq_default_user`, `vault_rabbitmq_default_pass`
 
-Required for SonarQube:
+Required only in the dev vault for SonarQube:
 - `vault_sonarqube_db_password`
+
+The production vault has no SonarQube-specific requirements.
 
 `vault_public_app_url` is optional and should remain empty when Cloud Storage
 URLs are used directly. The Supabase anon key is public client configuration;
@@ -407,34 +466,50 @@ The deployment defaults `VITE_API_BASE_URL` to `/v1` for the same-origin
 reverse-proxy route; set a different value in `.env` only when the deployment
 needs a browser-reachable API URL.
 
+### Host reliability and network access
+
+The dev-only `sonarqube` role persists and applies
+`vm.max_map_count=262144` in `/etc/sysctl.d/99-qatu-sonarqube.conf`;
+the setting survives reboot. Production does not run the SonarQube role.
+
+The `docker` role merges bounded `json-file` log defaults (`max-size: 10m`,
+`max-file: 3`) into the existing Docker daemon configuration and preserves
+other daemon settings. A daemon restart is triggered only when that
+configuration changes. On an existing production host, schedule the first
+change for a maintenance window. Docker daemon defaults apply to newly
+created containers; recreate existing containers in that window to apply
+log rotation to them. If an existing daemon uses a non-`json-file` log
+driver, the role stops for operator review rather than silently replacing it.
+
+Ansible does not manage UFW or the host firewall. Before either deployment,
+verify that SSH (TCP 22) is allowed from the bastion and that the gateway's
+L4 source addresses can reach host ports 80 (client/reverse proxy) and 5000
+(API). Port 9000 is only required for the dev-only SonarQube service.
+Production does not require SonarQube access or a port 9000 firewall rule.
+Do not expose RabbitMQ management port 15672 on the host or open it in the
+firewall.
+
 Run the full deployment playbook:
 
 ```bash
-ansible-playbook \
-  -i inventories/dev/hosts.yml \
-  playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
 ```
 
 Use the production inventory to deploy production:
 
 ```bash
-ansible-playbook \
-  -i inventories/prod/hosts.yml \
-  playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
 ```
 
-The playbook runs all 7 roles: `common`, `docker`, `reverse-proxy`,
-`sonarqube`, `qatu-rabbitmq`, `qatu-api`, `qatu-client`.
+The playbook runs the application roles `common`, `docker`,
+`reverse-proxy`, `qatu-rabbitmq`, `qatu-api`, and `qatu-client`.
+The `sonarqube` role runs only when `sonarqube_enabled: true`, which is
+set in the dev inventory and is false in production.
 
-The SonarQube-only playbook is available for operating or repairing
-SonarQube independently:
+The SonarQube-only playbook is for dev provisioning or repair only:
 
 ```bash
-ansible-playbook -i inventories/dev/hosts.yml \
-  playbooks/deploy-sonarqube.yml \
-  --vault-password-file ~/.vault-pass-qatu
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy-sonarqube.yml --vault-password-file ~/.vault-pass-qatu'
 ```
 
 Note: on Ubuntu 24.04 and 26.04, the `common` role installs the Python Docker
@@ -442,7 +517,8 @@ SDK with `--break-system-packages`; Ubuntu 22.04 does not need that option.
 
 ### Pre-provisioned operator actions
 
-After the first deploy, log into SonarQube to complete setup:
+After the first dev deploy, log into the dev SonarQube instance to complete
+setup. This section does not apply to production:
 
 1. Browse to `https://sonar.<PUBLIC_HOSTNAME>/`
 2. Log in with the default `admin` / `admin`, then rotate the
@@ -471,8 +547,7 @@ yet — that is by design.
 ### Targeted deploy (single role)
 
 ```bash
-ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu --tags qatu-api
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu --tags qatu-api'
 ```
 
 Tagged runs assume the network-owning roles (reverse-proxy
@@ -496,7 +571,9 @@ The client image's startup script generates `/config.js`
 Set the `VITE_*` values in `.env` to override them for a deployment. Blank
 Supabase overrides use the environment-specific vault values. Changes take
 effect when the container is recreated; they do not require rebuilding the
-image. Never pass `vault_supabase_service_role_key`, `vault_qatu_jwt_secret`,
+image. This runtime configuration applies to both dev and prod; configure
+`.env` for the matching inventory before deploying. Never pass
+`vault_supabase_service_role_key`, `vault_qatu_jwt_secret`,
 `vault_google_client_secret`, database credentials, or other backend-only
 secrets to the client container.
 
@@ -505,22 +582,33 @@ secrets to the client container.
 ## Verify
 
 After a successful deploy, run these checks from the operator
-workstation.
+workstation, using `qatu-dev` for dev or `qatu-prod` for prod.
 
 ### Container health
 
 ```bash
 ssh qatu-dev "docker ps --format 'table {{.Names}}\t{{.Status}}'"
+# For production:
+ssh qatu-prod "docker ps --format 'table {{.Names}}\t{{.Status}}'"
 ```
 
 Expected running containers (all `Up`):
 
+Dev:
 - qatu-lb
 - qatu-sonarqube
 - qatu-sonarqube-db
 - qatu-rabbitmq
 - qatu-api
 - qatu-client
+
+Prod:
+- qatu-lb
+- qatu-rabbitmq
+- qatu-api
+- qatu-client
+
+Production must not run `qatu-sonarqube` or `qatu-sonarqube-db`.
 
 ### Public endpoints
 
@@ -529,12 +617,13 @@ terminates TLS and L4-forwards each endpoint to its VM host port:
 
 - `${FRONTEND_URL}`       -> VM port 80 (Client via `qatu-lb`)
 - `${API_URL}`            -> VM port 5000 (API)
-- `${SONAR_HOST_URL}`     -> VM port 9000 (SonarQube, dev only)
+- `${SONAR_HOST_URL}`     -> VM port 9000 (dev only; no prod endpoint)
 
 > The exact subdomain pattern (dot, hyphen, or other) is **deployment-specific**.
-> The defaults in `vars.yml` are illustrative fallbacks only — operators MUST set
-> `FRONTEND_URL`, `API_URL`, and `SONAR_HOST_URL` explicitly in `.env`. See
-> "Environment setup" for the variable names.
+> Configure `FRONTEND_URL` and `API_URL` in `.env` for the selected
+> environment when its public hostnames differ from the defaults.
+> `SONAR_HOST_URL` is a dev-only override; if blank, Ansible derives
+> `https://sonar.<PUBLIC_HOSTNAME>/`. Do not set or verify it for prod.
 
 ```bash
 # Values come from .env after running: source scripts/load-env.sh
@@ -547,19 +636,42 @@ curl -sI "${FRONTEND_URL%/}/" | head -3
 # API health (port 5000)
 curl -s "${API_URL%/}/v1/health"
 
-# SonarQube system status (port 9000)
-curl -s "${SONAR_HOST_URL%/}/api/system/status"
+```
+
+For dev only, verify the SonarQube system status on port 9000:
+
+```bash
+SONAR_STATUS_URL="${SONAR_HOST_URL:-https://sonar.${PUBLIC_HOSTNAME}/}"
+curl -s "${SONAR_STATUS_URL%/}/api/system/status"
 ```
 
 ### Admin interfaces (not publicly exposed)
 
-RabbitMQ management: SSH tunnel only.
+RabbitMQ management is exposed only inside the `qatu-backend` Docker network.
+There is no host binding for port 15672, so forwarding
+`localhost:15672` on the SSH host will be refused. Discover the current
+container address over SSH, then forward only your workstation's loopback
+port to that address through the SSH host:
 
 ```bash
-ssh -L 15672:localhost:15672 qatu-dev -N
-# Then browse http://localhost:15672
-# Credentials: value of vault_rabbitmq_default_user / _pass
+SSH_HOST=qatu-dev # Set qatu-prod for production.
+RABBITMQ_IP=$(ssh "$SSH_HOST" \
+  "sudo docker inspect --format='{{ (index .NetworkSettings.Networks \"qatu-backend\").IPAddress }}' qatu-rabbitmq")
+test -n "$RABBITMQ_IP"
+ssh -N -o ExitOnForwardFailure=yes \
+  -L "127.0.0.1:15672:${RABBITMQ_IP}:15672" "$SSH_HOST"
 ```
+
+Keep the SSH session open, then browse to `http://127.0.0.1:15672`.
+Authenticate with `vault_rabbitmq_default_user` and
+`vault_rabbitmq_default_pass` from the selected environment's encrypted
+vault. Stop the tunnel with Ctrl-C when finished. Do not add a Compose
+`ports:` mapping or a public firewall rule for port 15672.
+
+The gateway and host firewall are managed outside Ansible. Verify SSH is
+restricted to the bastion and that only the gateway's required L4 paths to
+ports 80 and 5000 are allowed. Port 9000 is dev-only; keep it closed in prod.
+Keep port 15672 private in both environments.
 
 ---
 
@@ -568,10 +680,12 @@ ssh -L 15672:localhost:15672 qatu-dev -N
 A second consecutive run must report `changed=0` across all roles.
 
 ```bash
-ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
 # Compare: "changed=N" from the first run vs "changed=0" from the
 # second run.
+
+# Repeat against production with its own .env values and vault:
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
 ```
 
 If any role reports `changed > 0` on the second run, inspect the
@@ -588,8 +702,7 @@ construction.
 # Revert the working tree to the last-known-green commit
 git log --oneline -n 10
 git checkout <last-good-commit> -- playbooks/ roles/ inventories/
-ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
 ```
 
 ### Scenario 2 — a container image is broken
@@ -604,13 +717,12 @@ api_image: "ghcr.io/jalau-capstones/qatu-api:v2.0.0"   # was :latest
 Then run the affected role only:
 
 ```bash
-ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu --tags qatu-api
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu --tags qatu-api'
 ```
 
 Reverse the same edit after the fix to return to `:latest`.
 
-### SonarQube rollback
+### SonarQube rollback (dev only)
 
 SonarQube state is in named volumes (`sonarqube_data`,
 `sonarqube_db_data`). To reset the instance:
@@ -621,8 +733,7 @@ cd /opt/qatu/sonarqube
 docker compose down -v
 exit
 # Re-run the sonarqube role
-ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu --tags sonarqube
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu --tags sonarqube'
 ```
 
 ---
@@ -632,26 +743,30 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | `ssh: connect to host <BASTION_HOST> port 22: Connection timed out` | Bastion unreachable or key missing | Check `ssh -i ~/.ssh/qatu-bastion <BASTION_USER>@<BASTION_HOST>` |
-| `Permission denied (publickey)` on `qatu-dev` | Wrong target key or env var unset | Confirm `USER_KEY_PATH` and `ssh-add -l` |
+| `Permission denied (publickey)` on `qatu-dev` or `qatu-prod` | Wrong target key or env var unset | Confirm `USER_KEY_PATH` and `ssh-add -l` |
 | `docker pull` fails with `denied` on `ghcr.io` | Registry credentials missing or expired | Update `vault_registry_token` and re-run `--tags registry-login` |
 | `lb` serves 502 on `/` immediately after deploy | `qatu-client` not yet started | Wait 30–60s; resolver picks up the new container |
-| SonarQube status `DOWN` / container restarts | DB unreachable or `vm.max_map_count` too low | `sudo sysctl -w vm.max_map_count=262144` and check `docker logs qatu-sonarqube-db` |
-| SonarQube pre-flight fails with "gate not found" | Manual provisioning not completed | Follow the "Pre-provisioned operator actions" section |
-| `qatu-api` fails health check | Migrations still running or DB unreachable | `ssh qatu-dev "docker logs qatu-api --tail 100"` |
+| Dev SonarQube status `DOWN` / container restarts | DB unreachable or `vm.max_map_count` too low | On dev, check `sysctl vm.max_map_count`; the SonarQube role persists `262144` in `/etc/sysctl.d/99-qatu-sonarqube.conf`. Then check `docker logs qatu-sonarqube-db`. SonarQube is not deployed to prod. |
+| Dev SonarQube pre-flight fails with "gate not found" | Manual provisioning not completed in dev | Follow the dev-only "Pre-provisioned operator actions" section. Production has no SonarQube gate or credential requirements. |
+| `qatu-sonarqube` or `qatu-sonarqube-db` exists on prod | A previous/manual deployment may have left containers or volumes behind | The production playbooks now skip SonarQube. Inspect existing resources and schedule a separate, reviewed decommission; deployment does not delete old data. |
+| RabbitMQ tunnel to `localhost:15672` is refused | RabbitMQ has no host port binding; the forwarded target must be its current Docker-network IP | Follow the RabbitMQ SSH tunnel steps in "Verify"; do not publish port 15672. |
+| Docker containers created before log rotation still use unbounded logs | Daemon `log-opts` defaults apply only to newly created containers | Schedule a maintenance window and recreate existing containers after the Docker daemon configuration is applied. |
+| Docker role stops because the daemon uses a non-`json-file` log driver | The role does not replace existing logging drivers automatically | Review the host's log collection requirements and daemon config before changing the driver to `json-file`. |
+| `qatu-api` fails health check | Migrations still running or DB unreachable | `ssh qatu-dev "docker logs qatu-api --tail 100"` or use `qatu-prod` for prod |
 | Idempotency run reports `changed > 0` | Usually a template diff | Inspect the specific task's `changed` output; fix the template |
 | `docker manifest inspect` on api:latest returns `manifest unknown` | The API image has not been published | Publish the API image to GHCR, then verify with `docker manifest inspect ghcr.io/jalau-capstones/qatu-api:latest` |
 | `docker manifest inspect` fails with `denied` | The user's Docker config was not updated | Run the docker role again (it copies `/root/.docker/config.json` to the user). |
-| SonarQube `/api/system/status` returns DOWN | Postgres backend unreachable or still starting | `ssh qatu-dev "docker logs qatu-sonarqube-db --tail 50"` and `ssh qatu-dev "docker logs qatu-sonarqube --tail 50"` |
-| SonarQube-only playbook reports `Unable to find image 'qatu-client' locally` | The wrong playbook was run or the SonarQube playbook changed unexpectedly | Confirm the command used `playbooks/deploy-sonarqube.yml`, not `playbooks/deploy.yml` |
+| Dev SonarQube `/api/system/status` returns DOWN | Postgres backend unreachable or still starting | Run `ssh qatu-dev "docker logs qatu-sonarqube-db --tail 50"` and `ssh qatu-dev "docker logs qatu-sonarqube --tail 50"`. Do not run these checks against prod; SonarQube is dev-only. |
+| SonarQube-only playbook skips all deployment roles | `sonarqube_enabled` is false or unset in the selected inventory | This is expected for prod. Use `inventories/dev/hosts.yml` and the dev `.env` to provision SonarQube. |
 | A repeated deploy reports `changed > 0` for `docker` role | Docker registry login was refreshed or a package changed | Inspect the task output; public GHCR images do not normally require login |
-| Direct SSH to bastion prints "This account is currently not available." | Bastion is jump-only (no login shell). Expected. | Use `ssh qatu-dev` instead; the ProxyJump in `~/.ssh/config` routes through the bastion automatically. |
+| Direct SSH to bastion prints "This account is currently not available." | Bastion is jump-only (no login shell). Expected. | Use `ssh qatu-dev` or `ssh qatu-prod`; the ProxyJump in `~/.ssh/config` routes through the bastion automatically. |
 | `apt install` fails on Ubuntu 26.04 with "Unable to locate package python3-docker" | `python3-docker` removed from `common_packages`; SDK is pip-installed | Expected. The pip fallback in `roles/common/tasks/main.yml` handles it. |
 | Docker apt repo 404 (missing distro entry for 26.04) | Docker has not published a repo for 26.04's codename | `docker_apt_distro_codename` is already overridden to `noble` in `vars.yml`; the warn task confirms it is in effect. Remove the override once Docker adds 26.04. |
-| `dig +short <PUBLIC_HOSTNAME>` returns nothing | DNS A record not configured | Configure the DNS record before relying on public application or SonarQube endpoints. |
+| `dig +short <PUBLIC_HOSTNAME>` returns nothing | DNS A record not configured | Configure the DNS record before relying on public application endpoints; the SonarQube hostname is dev-only. |
 | `ansible-vault view` fails with "Decryption failed" | Wrong vault password or file corrupted | Confirm `~/.vault-pass-qatu` is the same file used when encrypting. Re-create from password manager backup. |
 | `ansible-playbook --syntax-check` fails with "the role 'X' was not found" in CI | World-writable CI directory causes Ansible to ignore `ansible.cfg` | Ensure `ANSIBLE_CONFIG` is set as a CI/CD variable |
 | `qatu-lb` status is `(unhealthy)` | Load balancer health check failed | Inspect `docker logs qatu-lb` and confirm the `/health` endpoint responds locally. |
-| Gateway returns 502 Bad Gateway | Gateway cannot reach the target host port (80, 5000, or 9000) | Verify `docker ps` and confirm the service is bound to its expected host port (`80`, `5000`, `9000`). |
+| Gateway returns 502 Bad Gateway | Gateway cannot reach a required target host port | Verify `docker ps` and gateway access to ports 80 and 5000. Port 9000 is only used by dev SonarQube and must not be required for prod. |
 
 ---
 

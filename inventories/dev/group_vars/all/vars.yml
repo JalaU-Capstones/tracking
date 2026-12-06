@@ -25,11 +25,13 @@ client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capston
 client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('latest', true) }}"
 
 # SonarQube (per ADR-027 + ADR-028)
+sonarqube_enabled: true
 sonarqube_image: "{{ lookup('env', 'SONARQUBE_IMAGE') | default('sonarqube:10.7-community', true) }}"
 sonarqube_internal_port: "{{ lookup('env', 'SONARQUBE_INTERNAL_PORT') | default('9000', true) }}"
 sonarqube_host_port: "{{ lookup('env', 'SONARQUBE_HOST_PORT') | default('9000', true) }}"
 sonarqube_container_name: "{{ lookup('env', 'SONARQUBE_CONTAINER_NAME') | default('qatu-sonarqube', true) }}"
 sonarqube_quality_gate_name: "{{ lookup('env', 'SONARQUBE_QUALITY_GATE_NAME') | default('Qatu Way', true) }}"
+# A non-empty SONAR_HOST_URL overrides the sonar.<PUBLIC_HOSTNAME> default.
 sonarqube_host_url: "{{ lookup('env', 'SONAR_HOST_URL') | default('https://sonar.' ~ public_hostname ~ '/', true) }}"
 
 # RabbitMQ

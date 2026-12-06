@@ -24,13 +24,8 @@ api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('latest', tr
 client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capstones/qatu-client:latest', true) }}"
 client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('latest', true) }}"
 
-# SonarQube (per ADR-027 + ADR-028)
-sonarqube_image: "{{ lookup('env', 'SONARQUBE_IMAGE') | default('sonarqube:10.7-community', true) }}"
-sonarqube_internal_port: "{{ lookup('env', 'SONARQUBE_INTERNAL_PORT') | default('9000', true) }}"
-sonarqube_host_port: "{{ lookup('env', 'SONARQUBE_HOST_PORT') | default('9000', true) }}"
-sonarqube_container_name: "{{ lookup('env', 'SONARQUBE_CONTAINER_NAME') | default('qatu-sonarqube', true) }}"
-sonarqube_quality_gate_name: "{{ lookup('env', 'SONARQUBE_QUALITY_GATE_NAME') | default('Qatu Way', true) }}"
-sonarqube_host_url: "{{ lookup('env', 'SONAR_HOST_URL') | default('https://sonar.' ~ public_hostname ~ '/', true) }}"
+# SonarQube is dev-only; production deploys must not expect its variables.
+sonarqube_enabled: false
 
 # RabbitMQ
 rabbitmq_image: "{{ lookup('env', 'RABBITMQ_IMAGE') | default('rabbitmq:4.1-management-alpine', true) }}"

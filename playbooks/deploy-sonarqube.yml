@@ -1,63 +1,67 @@
 ---
-# Phase 1: Deploy SonarQube infrastructure.
+# Deploy SonarQube infrastructure on dev only.
 #
 # Deploys ONLY the infrastructure roles needed to bring
 # SonarQube online: common -> docker -> reverse-proxy ->
 # sonarqube.
 #
-# Why a separate playbook?
-#   The full-stack playbooks/deploy.yml pulls qatu-api and
-#   qatu-client images from GHCR. Those tags may not yet be
-#   published until the backend and frontend release tickets
-#   are completed. SonarQube has no such dependency: all of
-#   its images live on Docker Hub and are pulled from a
-#   public registry.
+# The full-stack playbooks/deploy.yml also pulls qatu-api and qatu-client
+# images from GHCR. This dev-only playbook can bring SonarQube online before
+# those images are published; its images come from a public registry.
 #
-#   SonarQube must be ONLINE before those release tickets push
+#   In dev, SonarQube must be ONLINE before those release tickets push
 #   their v* tags so that the tag pipelines can reach
 #   SONAR_HOST_URL and pass the "Qatu Way" quality gate.
-#   This playbook breaks that deadlock.
+#   This playbook breaks that deadlock. SonarQube is not deployed in prod.
 #
-# After Phase 1:
+# After the dev deployment:
 #   1. Complete the one-time SonarQube web UI setup documented
 #      in the README (admin password rotation, projects, gate,
 #      tokens).
 #   2. Hand the SONAR_HOST_URL and SONAR_TOKEN values to the
 #      backend and frontend owners (Gabriel, Agustin).
 #
-# Then, once api:latest (v2.1.0) and client:latest (v2.0.0)
-# are in the registry, run the full playbook:
-#   ansible-playbook -i inventories/dev/hosts.yml \
-#     playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu
-# The first 4 roles will report changed=0 (idempotent), so
-# Phase 2 is additive, not destructive.
+# Once the application images are available, run the full dev playbook:
+#   bash -c 'source scripts/load-env.sh && ansible-playbook \
+#     -i inventories/dev/hosts.yml playbooks/deploy.yml \
+#     --vault-password-file ~/.vault-pass-qatu'
 #
-# Run Phase 1 from the repo root:
-#   export USER_KEY_PATH="$HOME/.ssh/qatu-target"
-#   ansible-playbook -i inventories/dev/hosts.yml \
-#     playbooks/deploy-sonarqube.yml \
-#     --vault-password-file ~/.vault-pass-qatu
+# Run from the repo root with the dev .env loaded:
+#   bash -c 'source scripts/load-env.sh && ansible-playbook \
+#     -i inventories/dev/hosts.yml playbooks/deploy-sonarqube.yml \
+#     --vault-password-file ~/.vault-pass-qatu'
 
-- name: Deploy SonarQube infrastructure (Phase 1)
+- name: Deploy dev-only SonarQube infrastructure
   hosts: qatu_servers
   gather_facts: false
   become: true
   pre_tasks:
+    - name: Report SonarQube disabled for this environment
+      ansible.builtin.debug:
+        msg: "SonarQube deployment skipped because sonarqube_enabled is false."
+      when: not (sonarqube_enabled | default(false) | bool)
+
     - name: Validate bastion configuration
       ansible.builtin.assert:
         that:
           - bastion_user | default('') | length > 0
           - bastion_host | default('') | length > 0
         fail_msg: "BASTION_USER and BASTION_HOST must be set in .env and exported before running Ansible."
+      when: sonarqube_enabled | default(false) | bool
 
     - name: Gather host facts
       ansible.builtin.setup:
+      when: sonarqube_enabled | default(false) | bool
   roles:
     - role: common
       tags: [common]
+      when: sonarqube_enabled | default(false) | bool
     - role: docker
       tags: [docker]
+      when: sonarqube_enabled | default(false) | bool
     - role: reverse-proxy
       tags: [reverse-proxy]
+      when: sonarqube_enabled | default(false) | bool
     - role: sonarqube
       tags: [sonarqube]
+      when: sonarqube_enabled | default(false) | bool

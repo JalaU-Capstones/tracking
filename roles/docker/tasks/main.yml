@@ -62,6 +62,72 @@
   when: docker_install_enabled | bool
   tags: [docker, packages]
 
+- name: Check whether Docker daemon configuration exists
+  ansible.builtin.stat:
+    path: "{{ docker_daemon_config_path }}"
+  register: docker_daemon_config_stat
+  when: docker_install_enabled | bool
+  tags: [docker, daemon]
+
+- name: Read existing Docker daemon configuration
+  ansible.builtin.slurp:
+    src: "{{ docker_daemon_config_path }}"
+  register: docker_daemon_config_file
+  when:
+    - docker_install_enabled | bool
+    - docker_daemon_config_stat.stat.exists
+  tags: [docker, daemon]
+
+- name: Refuse to replace a custom Docker logging driver
+  ansible.builtin.assert:
+    that:
+      - >-
+        (
+          docker_daemon_config_file.content | b64decode | from_json
+        ).get('log-driver', 'json-file') == 'json-file'
+    fail_msg: >-
+      Docker uses a non-json-file log driver. This role will not replace
+      it; review the existing daemon configuration before applying rotation.
+    quiet: true
+  when:
+    - docker_install_enabled | bool
+    - docker_daemon_config_stat.stat.exists
+  tags: [docker, daemon]
+
+- name: Merge Docker log rotation defaults with daemon configuration
+  ansible.builtin.set_fact:
+    docker_daemon_config: >-
+      {{
+        (
+          docker_daemon_config_file.content | b64decode | from_json
+          if docker_daemon_config_stat.stat.exists
+          else {}
+        )
+        | combine(
+            {
+              'log-driver': 'json-file',
+              'log-opts': {
+                'max-size': docker_log_max_size,
+                'max-file': docker_log_max_file
+              }
+            },
+            recursive=true
+          )
+      }}
+  when: docker_install_enabled | bool
+  tags: [docker, daemon]
+
+- name: Configure bounded Docker container logs
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: "{{ docker_daemon_config_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Docker daemon
+  when: docker_install_enabled | bool
+  tags: [docker, daemon]
+
 - name: Enable and start Docker daemon
   ansible.builtin.service:
     name: docker

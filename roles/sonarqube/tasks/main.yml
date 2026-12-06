@@ -29,6 +29,16 @@
   no_log: true
   tags: [sonarqube, preflight]
 
+- name: Persist the required vm.max_map_count for SonarQube
+  ansible.posix.sysctl:
+    name: vm.max_map_count
+    value: "262144"
+    state: present
+    sysctl_file: /etc/sysctl.d/99-qatu-sonarqube.conf
+    sysctl_set: true
+    reload: true
+  tags: [sonarqube, sysctl]
+
 - name: Create sonarqube-db internal network
   community.docker.docker_network:
     name: "{{ sonarqube_network }}"

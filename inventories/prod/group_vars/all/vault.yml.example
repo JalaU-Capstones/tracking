@@ -42,6 +42,5 @@ vault_rabbitmq_default_pass: "CHANGEME_RABBITMQ_PASSWORD"
 vault_registry_username: "CHANGEME_GITHUB_USERNAME"
 vault_registry_token: "CHANGEME_GHCR_PAT_TOKEN"
 
-# SonarQube database password (used by the dedicated
-# qatu-sonarqube-db container).
-vault_sonarqube_db_password: "CHANGEME_SONAR_DB_PASSWORD"
+# SonarQube is development-only. Do not provision or add a
+# SonarQube database password to the production vault.
