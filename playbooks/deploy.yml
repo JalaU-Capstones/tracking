@@ -1,5 +1,7 @@
 ---
 # Deploy Qatu Marketplace to the selected environment.
+# CI does not run this playbook against a server.
+# It does not create the admin user and does not seed sample data.
 #
 # Extended incrementally across stages:
 #   Stage 7.3 -> common, docker

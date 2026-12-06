@@ -92,10 +92,12 @@
 - name: Refuse a non-LTS API image when the inventory requires one
   ansible.builtin.assert:
     that:
-      - "':LTS-' in api_image"
+      - api_image_version is match("LTS-[0-9]+\\.[0-9]+\\.[0-9]+$")
+      - api_image.split(':')[-1] == api_image_version
     fail_msg: >-
-      This inventory requires an LTS API image
-      (for example ghcr.io/jalau-capstones/qatu-api:LTS-3.1.0).
+      Production requires an explicit LTS API tag such as
+      ghcr.io/jalau-capstones/qatu-api:LTS-3.1.0.
+      latest, DEV-X.Y.Z, and vX.Y.Z are refused.
     quiet: true
   when: require_lts_image | default(false) | bool
   tags: [qatu-api, preflight]
@@ -132,6 +134,9 @@
   until: api_health.rc == 0
   tags: [qatu-api, wait]
 
+# Reference data only. Do not add the admin, sample-product,
+# or seeded-profile seeders. The admin is created once, outside
+# this playbook, with pnpm create-admin.
 - name: Seed production roles and categories
   ansible.builtin.command:
     argv:

@@ -1,6 +1,10 @@
 ---
 # Ansible helper scripts
 
-Reserved for operator helpers added in Stage 7.6 (bastion key
-pre-flight, vault edit wrapper, local lint runner). No
-executable scripts exist yet.
+`check-commit-msg.sh` rejects a commit message that contains an
+AI co-author trailer for Copilot, Cursor, Claude, or ChatGPT.
+The CI lint job runs it. Locally, point Git at the repo hooks:
+
+```bash
+git config core.hooksPath .githooks
+```
