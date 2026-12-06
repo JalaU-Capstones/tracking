@@ -16,13 +16,18 @@ qatu_user: "{{ lookup('env', 'QATU_USER') | default('qatu', true) }}"
 qatu_base_dir: "{{ lookup('env', 'QATU_BASE_DIR') | default('/opt/qatu', true) }}"
 qatu_group: "{{ lookup('env', 'QATU_GROUP') | default('qatu', true) }}"
 
-# Container registry (GitHub Container Registry)
+# Container registry (GitHub Container Registry).
+# These four lines are the production pin. Leave API_IMAGE and
+# CLIENT_IMAGE empty to use them. An override must be LTS-X.Y.Z.
+# latest, DEV-X.Y.Z, and vX.Y.Z fail the play.
 registry_host: "{{ lookup('env', 'REGISTRY_HOST') | default('ghcr.io', true) }}"
 ghcr_registry_required: "{{ lookup('env', 'GHCR_REGISTRY_REQUIRED') | default('false', true) | bool }}"
-api_image: "{{ lookup('env', 'API_IMAGE') | default('ghcr.io/jalau-capstones/qatu-api:latest', true) }}"
-api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('latest', true) }}"
-client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capstones/qatu-client:latest', true) }}"
-client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('latest', true) }}"
+api_image: "{{ lookup('env', 'API_IMAGE') | default('ghcr.io/jalau-capstones/qatu-api:LTS-3.1.0', true) }}"
+api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('LTS-3.1.0', true) }}"
+client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capstones/qatu-client:LTS-3.1.0', true) }}"
+client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('LTS-3.1.0', true) }}"
+require_lts_image: true
+seed_reference_data: true
 
 # SonarQube is dev-only; production deploys must not expect its variables.
 sonarqube_enabled: false

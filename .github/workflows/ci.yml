@@ -1,6 +1,8 @@
 ---
 name: CI
 
+# Lint and validate only. This workflow does not deploy to production.
+
 'on':
   push:
     branches: [main]
@@ -19,6 +21,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Reject AI co-author trailers
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            git log --format=%B "$base..HEAD" > commit-msg.txt
+          else
+            git log -1 --format=%B > commit-msg.txt
+          fi
+          sh scripts/check-commit-msg.sh commit-msg.txt
+          rm -f commit-msg.txt
 
       - name: Set up Python
         uses: actions/setup-python@v5

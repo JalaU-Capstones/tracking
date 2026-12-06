@@ -29,6 +29,19 @@
     quiet: true
   tags: [qatu-client, preflight]
 
+- name: Refuse a non-LTS client image when the inventory requires one
+  ansible.builtin.assert:
+    that:
+      - client_image_version is match("LTS-[0-9]+\\.[0-9]+\\.[0-9]+$")
+      - client_image.split(':')[-1] == client_image_version
+    fail_msg: >-
+      Production requires an explicit LTS client tag such as
+      ghcr.io/jalau-capstones/qatu-client:LTS-3.1.0.
+      latest, DEV-X.Y.Z, and vX.Y.Z are refused.
+    quiet: true
+  when: require_lts_image | default(false) | bool
+  tags: [qatu-client, preflight]
+
 - name: Ensure qatu-client config directory exists
   ansible.builtin.file:
     path: "{{ qatu_client_config_dir }}"

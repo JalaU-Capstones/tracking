@@ -103,7 +103,98 @@ bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts
 ```
 
 For production, update `.env` for prod, then use the production inventory
-and production vault. This deployment does not run SonarQube tasks:
+and production vault. See [Production safety](#production-safety).
+This deployment does not run SonarQube tasks:
+
+```bash
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
+```
+
+## Production safety
+
+Both environments use `playbooks/deploy.yml`. The inventory selects
+the target. There is no separate production deploy playbook, and CI
+does not run this playbook against a server. GitHub Actions and GitLab
+CI lint the YAML and check playbook syntax. An operator deploys
+production manually. Automating that step is later work.
+
+### Inventory
+
+| Path | What it stores |
+| --- | --- |
+| `inventories/prod/hosts.yml` | Host name `qatu-prod-server` only. No IP and no DNS name. |
+| `inventories/prod/group_vars/all/vars.yml` | Non-secret pins, including the LTS image tags. |
+| `inventories/prod/group_vars/all/vault.yml` | Encrypted secrets. Gitignored. Copy from `vault.yml.example`. |
+| `.env` | Gitignored operator values: target IP, SSH user, bastion, hostname. |
+
+`ansible_host` is `TARGET_HOST_IP`. The bastion is `BASTION_HOST` and
+`BASTION_USER`. Leave `API_IMAGE` and `CLIENT_IMAGE` empty in `.env`
+so the production pin is used.
+
+### Images
+
+Production is pinned to `LTS-3.1.0` for the API and the client. The
+play fails unless both the image tag and `*_IMAGE_VERSION` are
+`LTS-X.Y.Z`. `latest`, `DEV-X.Y.Z`, and `vX.Y.Z` are refused. `vX.Y.Z`
+is the git tag and the registry tag published before promotion.
+Production uses the LTS tag created after acceptance.
+
+To upgrade, change the four image lines in
+`inventories/prod/group_vars/all/vars.yml` to the new LTS tag, review
+that change, then run the production command below again.
+
+GHCR images are public. `GHCR_PAT` is not required for this deploy.
+The registry token in the vault is only needed if
+`GHCR_REGISTRY_REQUIRED` is true.
+
+### Seeding
+
+`RUN_SEEDS=false` in the rendered API env, so the container does not
+run every seeder. When `seed_reference_data` is true, Ansible runs
+only these two files:
+
+| Seeder | Production |
+| --- | --- |
+| `20261010000023-seed-roles.js` | Automatic, after `/health` |
+| `20261010000024-seed-categories.js` | Automatic, after `/health` |
+| `20261010000025-seed-admin-user.js` | Never |
+| `20261010000026-seed-sample-products.js` | Never |
+| `20261117000000-seed-profiles-for-seeded-users.js` | Never |
+
+Dev does not set `seed_reference_data`, so this task does not run there.
+
+### Admin user
+
+The playbook does not create the admin and does not change an existing
+password. After roles exist, run this once from an API checkout, with
+the production Supabase variables in the environment:
+
+```bash
+pnpm create-admin
+```
+
+If that auth user already exists, the script assigns the admin role and
+leaves the password as it is. See `api/.docs/PRODUCTION-BOOTSTRAP.md`
+for the one-time Supabase project setup, including the
+`handle_new_user` SQL. That SQL is not applied by Ansible.
+
+### Required operator values
+
+| Name | Where it lives | Purpose |
+| --- | --- | --- |
+| `TARGET_HOST_IP`, `TARGET_SSH_USER` | `.env` | Production SSH target |
+| `BASTION_HOST`, `BASTION_USER` | `.env` | Jump host |
+| `USER_KEY_PATH` | `.env` | Private key path, not the key |
+| `PUBLIC_HOSTNAME` | `.env` | Public site name |
+| Vault password file | `~/.vault-pass-qatu`, outside git | Decrypts `vault.yml` |
+| `vault_database_url`, Supabase URL and keys, JWT, RabbitMQ | Encrypted vault | API runtime |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Shell environment for `pnpm create-admin` only | First admin, once |
+
+Rotate a secret by editing the local vault and redeploying. Do not
+print the vault password or the service-role key. Do not commit
+`vault.yml` or `.env`.
+
+### Manual production command
 
 ```bash
 bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
