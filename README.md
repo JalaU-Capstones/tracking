@@ -103,7 +103,11 @@ bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts
 ```
 
 For production, update `.env` for prod, then use the production inventory
-and production vault. This deployment does not run SonarQube tasks:
+and production vault. Production pulls `LTS-3.1.0` from GHCR, not `latest`
+or `DEV-3.1.0`. After the API is healthy, Ansible seeds only roles and
+categories. Create the first admin from the API checkout with
+`pnpm create-admin`. See `api/.docs/PRODUCTION-BOOTSTRAP.md`.
+This deployment does not run SonarQube tasks:
 
 ```bash
 bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'

@@ -89,6 +89,17 @@
     mode: "0640"
   tags: [qatu-api, config]
 
+- name: Refuse a non-LTS API image when the inventory requires one
+  ansible.builtin.assert:
+    that:
+      - "':LTS-' in api_image"
+    fail_msg: >-
+      This inventory requires an LTS API image
+      (for example ghcr.io/jalau-capstones/qatu-api:LTS-3.1.0).
+    quiet: true
+  when: require_lts_image | default(false) | bool
+  tags: [qatu-api, preflight]
+
 - name: Pull qatu-api image
   community.docker.docker_image:
     name: "{{ api_image }}"
@@ -120,3 +131,19 @@
   delay: "{{ qatu_api_health_delay }}"
   until: api_health.rc == 0
   tags: [qatu-api, wait]
+
+- name: Seed production roles and categories
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ api_container_name }}"
+      - sequelize-cli
+      - db:seed
+      - --seed
+      - 20261010000023-seed-roles.js
+      - --seed
+      - 20261010000024-seed-categories.js
+  when: seed_reference_data | default(false) | bool
+  changed_when: false
+  tags: [qatu-api, seed]
