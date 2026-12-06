@@ -10,3 +10,10 @@ qatu_client_config_dir: "{{ qatu_base_dir }}/client"
 frontend_url: "{{ frontend_url | default('') }}"
 api_url: "{{ api_url | default('') }}"
 cors_allowed_origins: "{{ cors_allowed_origins | default(frontend_url | default('*')) }}"
+client_api_base_url: "{{ lookup('env', 'VITE_API_BASE_URL') | default('/v1', true) }}"
+client_supabase_url: >-
+  {{ lookup('env', 'VITE_SUPABASE_URL')
+  | default(vault_supabase_url | default('', true), true) }}
+client_supabase_anon_key: >-
+  {{ lookup('env', 'VITE_SUPABASE_ANON_KEY')
+  | default(vault_supabase_anon_key | default('', true), true) }}

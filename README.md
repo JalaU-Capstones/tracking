@@ -9,9 +9,11 @@ target server.
 
 - [Prerequisites](#prerequisites)
 - [Bastion access and operator workstation setup](#bastion-access-and-operator-workstation-setup)
+- [Dual-CI](#dual-ci)
 - [Vault setup (first time only)](#vault-setup-first-time-only)
 - [Pre-deployment verification checklist](#pre-deployment-verification-checklist)
 - [Deploy](#deploy)
+- [Client runtime configuration](#client-runtime-configuration)
 - [Verify](#verify)
 - [Idempotency proof](#idempotency-proof)
 - [Rollback](#rollback)
@@ -54,7 +56,7 @@ source scripts/load-env.sh
 ```
 
 `.env` is gitignored and must never be committed. Secrets remain in the
-environment-specific encrypted Ansible Vault file:
+environment-specific Ansible Vault file:
 
 ```text
 inventories/dev/group_vars/all/vault.yml
@@ -68,19 +70,40 @@ GHCR authentication is disabled by default for public images; set
 `GHCR_REGISTRY_REQUIRED=true` and provide registry credentials in Ansible
 Vault only when the configured images are private.
 
-`FRONTEND_URL`, `API_URL`, and `SONAR_HOST_URL` are **required** in `.env`
-for any deployment whose live subdomains differ from the dot-separated
-defaults in `vars.yml`. The `.env.example` file lists all three. Exact
-hostnames MUST NOT be committed — they belong in the operator's local
-`.env` only (already gitignored).
+`FRONTEND_URL`, `API_URL`, and `SONAR_HOST_URL` should be set in `.env`
+when a deployment's live hostnames differ from the defaults in its
+inventory. `VITE_API_BASE_URL` defaults to `/v1`, which is appropriate
+when the client and reverse proxy serve the API on the same origin.
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` may be set as runtime
+overrides; if blank, the deployment uses `vault_supabase_url` and
+`vault_supabase_anon_key` from that environment's vault. Exact hostnames
+and local overrides belong in the gitignored `.env`.
 
-Run the development deployment with:
+Run either deployment after selecting the matching inventory:
 
 ```bash
 source scripts/load-env.sh
 ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
   --ask-vault-pass
 ```
+
+For production, use the production inventory and production vault:
+
+```bash
+source scripts/load-env.sh
+ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml \
+  --ask-vault-pass
+```
+
+### Dual-CI
+
+GitHub Actions and GitLab CI both lint YAML and Ansible, validate the
+playbooks and dev/prod inventories, and run the mock apply playbook.
+Pipelines run for pushes to `main` and merge requests/pull requests
+targeting `main`. GitLab CI uses the project runner; if no active runner
+is assigned, a GitLab project maintainer must enable or register one in
+the project's CI/CD runner settings. The project currently has shared
+runners enabled, including online Linux runners.
 
 ---
 
@@ -154,9 +177,8 @@ Add this to `~/.bashrc` (or `~/.zshrc`) if you run Ansible often.
 ## Vault setup (first time only)
 
 Server secrets (Supabase keys, JWT secret, database URL, RabbitMQ
-password, and SonarQube DB password)
-live in an encrypted `ansible-vault` file at
-`inventories/dev/group_vars/all/vault.yml`.
+password, and SonarQube DB password) live in separate encrypted
+`ansible-vault` files for dev and prod.
 
 The encrypted vault is **NOT committed to git** — each operator
 maintains their own copy on their workstation. The repository
@@ -180,25 +202,48 @@ secrets.
 
 ### Create and encrypt the vault
 
+Create separate vault files for development and production from their
+corresponding examples. Keep each file local and gitignored:
+
 ```bash
 cp inventories/dev/group_vars/all/vault.yml.example \
    inventories/dev/group_vars/all/vault.yml
-# Edit and fill in every REPLACE value
+cp inventories/prod/group_vars/all/vault.yml.example \
+   inventories/prod/group_vars/all/vault.yml
+# Edit each file and replace every CHANGEME value with the matching
+# environment's credentials.
 ${EDITOR:-vi} inventories/dev/group_vars/all/vault.yml
+${EDITOR:-vi} inventories/prod/group_vars/all/vault.yml
 
 ansible-vault encrypt \
   inventories/dev/group_vars/all/vault.yml \
   --vault-password-file ~/.vault-pass-qatu
+ansible-vault encrypt \
+  inventories/prod/group_vars/all/vault.yml \
+  --vault-password-file ~/.vault-pass-qatu
 ```
 
-The file now starts with `$ANSIBLE_VAULT;1.1;AES256` — it is safe
-to commit (but you should not need to; keep it local).
-
-### Edit later
+Verify both vaults are readable and do not contain placeholders before
+deployment:
 
 ```bash
-ansible-vault edit \
-  inventories/dev/group_vars/all/vault.yml \
+for env in dev prod; do
+  ansible-vault view "inventories/${env}/group_vars/all/vault.yml" \
+    --vault-password-file ~/.vault-pass-qatu >/dev/null
+  if ansible-vault view "inventories/${env}/group_vars/all/vault.yml" \
+    --vault-password-file ~/.vault-pass-qatu | grep -Eq 'CHANGEME|REPLACE'; then
+    echo "Unfilled vault placeholders found in ${env}" >&2
+    exit 1
+  fi
+done
+```
+
+Edit a vault later with the same password:
+
+```bash
+ansible-vault edit inventories/dev/group_vars/all/vault.yml \
+  --vault-password-file ~/.vault-pass-qatu
+ansible-vault edit inventories/prod/group_vars/all/vault.yml \
   --vault-password-file ~/.vault-pass-qatu
 ```
 
@@ -287,28 +332,34 @@ firewall may be blocking inbound port 80.
 The published GHCR images are public; registry login is not required
 unless the package visibility changes.
 
-### 8. Vault readable
+### 8. Vault readable and complete
 
 ```bash
 ansible-vault view \
   inventories/dev/group_vars/all/vault.yml \
-  --vault-password-file ~/.vault-pass-qatu | head -3
+  --vault-password-file ~/.vault-pass-qatu >/dev/null
+ansible-vault view \
+  inventories/prod/group_vars/all/vault.yml \
+  --vault-password-file ~/.vault-pass-qatu >/dev/null
 ```
 
-Expected: the first three lines of the decrypted vault. If
-this fails, the vault password is wrong or the file is not
-encrypted (`$ANSIBLE_VAULT;1.1;AES256` must be line 1).
+Both commands must succeed. If either fails, the vault password is wrong
+or the corresponding file is not encrypted.
 
-### 9. Vault has no REPLACE placeholders
+Check that neither environment vault contains placeholder values:
 
 ```bash
-ansible-vault view \
-  inventories/dev/group_vars/all/vault.yml \
-  --vault-password-file ~/.vault-pass-qatu | grep -c REPLACE
+for env in dev prod; do
+  if ansible-vault view "inventories/${env}/group_vars/all/vault.yml" \
+    --vault-password-file ~/.vault-pass-qatu | grep -Eq 'CHANGEME|REPLACE'; then
+    echo "Unfilled vault placeholders found in ${env}" >&2
+    exit 1
+  fi
+done
 ```
 
-Expected: `0`. If any `REPLACE` remains, edit the vault
-(`ansible-vault edit ...`) and fill in real values before deployment.
+If a placeholder remains, edit that environment's vault and fill in its
+real values before deployment.
 
 Required for application deployment:
 
@@ -324,9 +375,8 @@ Required for SonarQube:
 - `vault_sonarqube_db_password`
 
 `vault_public_app_url` is optional and should remain empty when Cloud Storage
-URLs are used directly. The client image also needs `VITE_SUPABASE_URL` and
-`VITE_SUPABASE_ANON_KEY` as GitHub repository variables or GitLab CI/CD
-variables at build time.
+URLs are used directly. The Supabase anon key is public client configuration;
+the service-role key and all other backend credentials remain backend-only.
 
 ---
 
@@ -347,15 +397,30 @@ docker manifest inspect \
 Both must print OK. If not, publish the images before deployment.
 
 Set `DEPLOY_MODE=production` in the rendered API environment and ensure the
-Ansible Vault contains the Supabase Cloud connection string, URL, and keys.
-The client image must be built with `VITE_API_BASE_URL=/v1` and the Cloud
-`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+environment-specific Ansible Vault contains the Supabase Cloud connection
+string, URL, and keys. The `qatu-client` container receives only
+`VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`.
+At startup, `docker/40-generate-config.sh` writes these values to
+`/usr/share/nginx/html/config.js` as `window.APP_CONFIG`. Updating these
+container environment variables does not require rebuilding the client image.
+The deployment defaults `VITE_API_BASE_URL` to `/v1` for the same-origin
+reverse-proxy route; set a different value in `.env` only when the deployment
+needs a browser-reachable API URL.
 
 Run the full deployment playbook:
 
 ```bash
 ansible-playbook \
   -i inventories/dev/hosts.yml \
+  playbooks/deploy.yml \
+  --vault-password-file ~/.vault-pass-qatu
+```
+
+Use the production inventory to deploy production:
+
+```bash
+ansible-playbook \
+  -i inventories/prod/hosts.yml \
   playbooks/deploy.yml \
   --vault-password-file ~/.vault-pass-qatu
 ```
@@ -414,6 +479,26 @@ Tagged runs assume the network-owning roles (reverse-proxy
 creates `qatu-edge`, qatu-rabbitmq creates `qatu-backend`,
 qatu-api creates `qatu-net`) have run at least once. On a
 fresh server, run the full playbook first.
+
+---
+
+## Client runtime configuration
+
+The client image's startup script generates `/config.js`
+(`window.APP_CONFIG`) from the container environment. Ansible supplies:
+
+| Variable | Default/source | Purpose |
+|----------|----------------|---------|
+| `VITE_API_BASE_URL` | `/v1` | Same-origin API route through the client/reverse proxy |
+| `VITE_SUPABASE_URL` | `vault_supabase_url` | Supabase project URL |
+| `VITE_SUPABASE_ANON_KEY` | `vault_supabase_anon_key` | Public Supabase client key |
+
+Set the `VITE_*` values in `.env` to override them for a deployment. Blank
+Supabase overrides use the environment-specific vault values. Changes take
+effect when the container is recreated; they do not require rebuilding the
+image. Never pass `vault_supabase_service_role_key`, `vault_qatu_jwt_secret`,
+`vault_google_client_secret`, database credentials, or other backend-only
+secrets to the client container.
 
 ---
 
@@ -577,6 +662,7 @@ ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml \
 ├── .github/
 │   └── workflows/
 │       └── ci.yml
+├── .gitlab-ci.yml
 ├── ansible.cfg
 ├── .ansible-lint
 ├── .env.example

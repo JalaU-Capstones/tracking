@@ -18,6 +18,7 @@
 vault_qatu_jwt_secret: "CHANGEME_JWT_SECRET"
 vault_database_url: "CHANGEME_POSTGRESQL_DATABASE_URL"
 vault_supabase_url: "CHANGEME_SUPABASE_URL"
+# Public client key; the service-role key below is backend-only.
 vault_supabase_anon_key: "CHANGEME_SUPABASE_ANON_KEY"
 vault_supabase_service_role_key: "CHANGEME_SUPABASE_SERVICE_ROLE_KEY"
 vault_supabase_storage_bucket: "avatars"
