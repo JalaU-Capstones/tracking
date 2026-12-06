@@ -12,6 +12,7 @@ ignore: |
   playbooks/install-docker.yml
   playbooks/postgres-sonarqube.yml
   screenshots/
+  inventories/*/group_vars/all/vault.yml
 
 rules:
   line-length:
@@ -20,5 +21,11 @@ rules:
     present: true
   comments:
     min-spaces-from-content: 1
+  comments-indentation: false
+  braces:
+    max-spaces-inside: 1
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
   truthy:
     allowed-values: ['true', 'false']

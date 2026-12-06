@@ -9,11 +9,14 @@ services:
     container_name: {{ client_container_name }}
     restart: unless-stopped
     environment:
-      - DEPLOY_MODE=production
-      - NODE_ENV=production
-      - FRONTEND_URL={{ frontend_url }}
-      - API_URL={{ api_url }}
-      - CORS_ORIGINS={{ cors_allowed_origins | default(frontend_url) }}
+      DEPLOY_MODE: production
+      NODE_ENV: production
+      FRONTEND_URL: {{ frontend_url | to_json }}
+      API_URL: {{ api_url | to_json }}
+      CORS_ORIGINS: {{ cors_allowed_origins | default(frontend_url) | to_json }}
+      VITE_API_BASE_URL: {{ client_api_base_url | to_json }}
+      VITE_SUPABASE_URL: {{ client_supabase_url | to_json }}
+      VITE_SUPABASE_ANON_KEY: {{ client_supabase_anon_key | to_json }}
     expose:
       - "{{ client_internal_port }}"
     networks:

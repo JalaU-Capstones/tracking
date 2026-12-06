@@ -1,0 +1,65 @@
+---
+image: python:3.12-slim
+
+stages:
+  - lint
+  - validate
+  - run-mock
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+variables:
+  ANSIBLE_CONFIG: "$CI_PROJECT_DIR/ansible.cfg"
+  ANSIBLE_COLLECTIONS_PATH: "$CI_PROJECT_DIR/collections"
+  USER_KEY_PATH: /dev/null
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+lint:
+  stage: lint
+  script:
+    - pip install --no-cache-dir 'ansible>=9,<11' ansible-lint yamllint
+    - ansible-galaxy collection install -r requirements.yml -p collections
+    - |
+      find . -maxdepth 5 \
+        \( -type d \( -path './.ansible' -o -path './collections' \) -prune \) -o \
+        \( -type f \( -name '*.yml' -o -name '*.yaml' \) -print \) \
+        | xargs -r yamllint -c .yamllint
+    - ansible-lint playbooks
+    - ansible-lint roles
+
+validate:
+  stage: validate
+  needs:
+    - lint
+  script:
+    - pip install --no-cache-dir 'ansible>=9,<11'
+    - ansible-galaxy collection install -r requirements.yml -p collections
+    - ansible-playbook playbooks/postgres-sonarqube.yml --syntax-check
+    - ansible-playbook playbooks/install-docker.yml --syntax-check
+    - ansible-playbook playbooks/ci-mock.yml --syntax-check
+    - ansible-playbook playbooks/deploy.yml --syntax-check
+    - ansible-playbook playbooks/deploy-sonarqube.yml --syntax-check
+    - ansible-playbook playbooks/ci-mock.yml --check
+    - >
+      ansible-playbook playbooks/install-docker.yml --check
+      -i inventory/ubuntu-check.ini -e docker_install_enabled=false
+    - ansible-playbook playbooks/deploy.yml -i inventories/dev/hosts.yml --syntax-check
+    - ansible-playbook playbooks/deploy-sonarqube.yml -i inventories/dev/hosts.yml --syntax-check
+    - ansible-playbook playbooks/deploy.yml -i inventories/prod/hosts.yml --syntax-check
+    - ansible-playbook playbooks/deploy-sonarqube.yml -i inventories/prod/hosts.yml --syntax-check
+    - ansible-inventory -i inventories/dev/hosts.yml --list
+    - ansible-inventory -i inventories/prod/hosts.yml --list
+    - ansible-playbook playbooks/deploy.yml --list-tasks
+    - ansible-playbook playbooks/deploy-sonarqube.yml --list-tasks
+
+run-mock:
+  stage: run-mock
+  needs:
+    - validate
+  script:
+    - pip install --no-cache-dir 'ansible>=9,<11'
+    - ansible-galaxy collection install -r requirements.yml -p collections
+    - ansible-playbook playbooks/ci-mock.yml

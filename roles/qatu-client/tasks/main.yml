@@ -11,9 +11,13 @@
       - client_internal_port is defined
       - frontend_url is defined
       - api_url is defined
+      - client_api_base_url | length > 0
+      - client_supabase_url | length > 0
+      - client_supabase_anon_key | length > 0
     fail_msg: >-
       roles/qatu-client requires inventory variables from
-      the environment inventory vars.yml.
+      the environment inventory vars.yml and runtime Supabase
+      URL and anon-key values from .env or Ansible Vault.
     quiet: true
   tags: [qatu-client, preflight]
 
