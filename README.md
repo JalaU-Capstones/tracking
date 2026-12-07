@@ -539,6 +539,13 @@ empty, the corresponding inventory derives the target from its encrypted
 The client image validates the hostname at startup, and changing the target
 does not require rebuilding the image.
 
+The API deployment derives `PGUSER` and `PGDATABASE` from the encrypted
+`vault_database_url`. This lets the pinned image's `pg_isready` startup check
+probe the Supabase pooler using the same user and database as the application
+connection string. It also URL-encodes the encrypted RabbitMQ credentials
+when composing `RABBITMQ_URL`, so reserved characters in the password do not
+break AMQP URL parsing.
+
 ---
 
 ## Deploy
