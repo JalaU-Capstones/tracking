@@ -1,0 +1,46 @@
+---
+# Recreate only the Development API from a published DEV-X.Y.Z image
+# The API release pipeline runs this after push-image. It does not
+# deploy the client, SonarQube, RabbitMQ, or production
+#
+# RabbitMQ and the reverse proxy must already be running. This play
+# stops and replaces qatu-api, then fails unless /health answers.
+#
+#   API_IMAGE=ghcr.io/jalau-capstones/qatu-api:DEV-3.2.0 \
+#   API_IMAGE_VERSION=DEV-3.2.0 \
+#   bash -c 'source scripts/load-env.sh && ansible-playbook \
+#     -i inventories/dev/hosts.yml playbooks/deploy-dev-api.yml \
+#     --vault-password-file ~/.vault-pass-qatu'
+
+- name: Recreate the Development API
+  hosts: qatu_servers
+  gather_facts: false
+  become: true
+  vars:
+    qatu_api_recreate: always
+  pre_tasks:
+    - name: Validate bastion configuration
+      ansible.builtin.assert:
+        that:
+          - bastion_user | default('') | length > 0
+          - bastion_host | default('') | length > 0
+        fail_msg: >-
+          BASTION_USER and BASTION_HOST must be set before
+          running the development API deploy.
+
+    - name: Require a DEV API image
+      ansible.builtin.assert:
+        that:
+          - api_image_version is match("DEV-[0-9]+\\.[0-9]+\\.[0-9]+$")
+          - api_image.split(':')[-1] == api_image_version
+        fail_msg: >-
+          Development recreate accepts only an image tagged
+          DEV-X.Y.Z, for example
+          ghcr.io/jalau-capstones/qatu-api:DEV-3.2.0.
+          latest, vX.Y.Z, and LTS-X.Y.Z are refused.
+
+    - name: Gather host facts
+      ansible.builtin.setup:
+  roles:
+    - role: qatu-api
+      tags: [qatu-api]

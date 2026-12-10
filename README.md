@@ -113,10 +113,14 @@ bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/host
 ## Production safety
 
 Both environments use `playbooks/deploy.yml`. The inventory selects
-the target. There is no separate production deploy playbook, and CI
-does not run this playbook against a server. GitHub Actions and GitLab
-CI lint the YAML and check playbook syntax. An operator deploys
-production manually. Automating that step is later work.
+the target. CI does not run that full playbook and does not deploy
+production. An operator still deploys production manually.
+
+A `vX.Y.Z` tag on the API repository runs
+`playbooks/deploy-dev-api.yml` against the dev inventory after the
+image is published. That play recreates only `qatu-api` from
+`DEV-X.Y.Z` and fails unless `/health` answers. It does not deploy
+the client or production.
 
 ### Inventory
 
@@ -600,6 +604,22 @@ L4 source addresses can reach host ports 80 (client/reverse proxy) and 5000
 Production does not require SonarQube access or a port 9000 firewall rule.
 Do not expose RabbitMQ management port 15672 on the host or open it in the
 firewall.
+
+### Development API recreate
+
+`playbooks/deploy-dev-api.yml` replaces the running API container
+even when the compose file did not change. Set the image to the
+published DEV tag. Do not point it at `latest`, `vX.Y.Z`, or `LTS`.
+
+```bash
+API_IMAGE=ghcr.io/jalau-capstones/qatu-api:DEV-3.2.0 \
+API_IMAGE_VERSION=DEV-3.2.0 \
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy-dev-api.yml --vault-password-file ~/.vault-pass-qatu'
+```
+
+The API pipeline runs that command on an exact `vX.Y.Z` tag, after
+`push-image`. RabbitMQ and the reverse proxy must already be up.
+The job fails when the in-container `/health` check does not pass.
 
 Run the full deployment playbook:
 
