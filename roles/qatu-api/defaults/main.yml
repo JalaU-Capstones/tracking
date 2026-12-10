@@ -10,3 +10,6 @@ qatu_api_config_dir: "{{ qatu_base_dir }}/api"
 qatu_api_env_file: "{{ qatu_base_dir }}/.env"
 qatu_api_health_retries: 60
 qatu_api_health_delay: 10
+# auto recreates only when the compose config changes
+# The development playbook sets always so the running container is replaced
+qatu_api_recreate: auto

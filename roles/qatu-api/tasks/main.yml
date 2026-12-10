@@ -114,6 +114,7 @@
     project_src: "{{ qatu_api_config_dir }}"
     state: present
     pull: never
+    recreate: "{{ qatu_api_recreate }}"
   tags: [qatu-api, compose]
 
 - name: Wait for qatu-api health endpoint
@@ -132,6 +133,13 @@
   retries: "{{ qatu_api_health_retries }}"
   delay: "{{ qatu_api_health_delay }}"
   until: api_health.rc == 0
+  tags: [qatu-api, wait]
+
+- name: Report qatu-api health check
+  ansible.builtin.debug:
+    msg: >-
+      qatu-api health check passed for {{ api_container_name }}
+      on port {{ api_internal_port }}.
   tags: [qatu-api, wait]
 
 # Reference data only. Do not add the admin, sample-product,
