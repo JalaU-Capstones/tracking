@@ -19,7 +19,6 @@ SonarQube is deployed only in dev.
 - [Rollback](#rollback)
 - [Troubleshooting](#troubleshooting)
 - [Repository layout](#repository-layout)
-- [Lab W4 quickstart (legacy)](#lab-w4-quickstart-legacy)
 - [References](#references)
 
 ---
@@ -819,6 +818,51 @@ Keep port 15672 private in both environments.
 
 ---
 
+### Deployment strategy validation
+
+Run static checks before either deployment:
+
+```bash
+yamllint -c .yamllint
+ansible-lint playbooks
+ansible-lint roles
+ansible-playbook playbooks/deploy.yml -i inventories/dev/hosts.yml --syntax-check
+ansible-playbook playbooks/deploy.yml -i inventories/prod/hosts.yml --syntax-check
+ansible-playbook playbooks/ci-mock.yml
+```
+
+**Development recreate**
+
+`playbooks/deploy-dev-api.yml` replaces `qatu-api` with `recreate: always`
+from an exact `DEV-X.Y.Z` image derived from the exact `vX.Y.Z` release tag.
+It is not Blue/Green and does not route production. Verify:
+
+```bash
+ssh qatu-dev "docker inspect --format '{{.Name}} {{.State.Status}} {{.State.Health.Status}}' qatu-api"
+ssh qatu-dev "docker exec qatu-api wget -q -O /dev/null http://127.0.0.1:3000/health"
+```
+
+**Production Blue/Green**
+
+`playbooks/deploy.yml` in production deploys the inactive
+`qatu-api-blue` or `qatu-api-green` slot, validates Docker state and
+in-container `/health`, then validates and reloads `qatu-lb`. Verify:
+
+```bash
+ssh qatu-prod "docker ps --format '{{.Names}}\t{{.Status}}'"
+ssh qatu-prod "cat /opt/qatu/api/blue-green-state/active-slot"
+ssh qatu-prod "cat /opt/qatu/api/blue-green-state/active-release.json"
+ssh qatu-prod "docker exec qatu-lb nginx -t"
+ssh qatu-prod "docker exec qatu-lb wget -q -O /dev/null http://127.0.0.1/health"
+```
+
+Use `playbooks/deploy-prod-api-rollback.yml` only to return traffic and the
+release pin to the retained prior slot. Validate `previous-slot`,
+`previous-release.json`, candidate health, `nginx -t`, reload, and LB health
+before closing the incident.
+
+---
+
 ## Idempotency proof
 
 A second consecutive run must report `changed=0` across all roles.
@@ -949,37 +993,6 @@ bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts
 ├── screenshots/                       # Lab W4 evidence
 └── .docs/                             # (future)
 ```
-
----
-
-## Lab W4 quickstart (legacy)
-
-This section is preserved from Lab Week 4 and is not part of the
-Week 5 deployment. It is referenced by the CI pipeline (which
-still validates the three Lab W4 playbooks) and by the Lab W4 PDF
-evidence in `screenshots/`.
-
-> The original Lab W4 quickstart text is preserved verbatim
-> below for traceability. Do not edit.
-
-## Activity 1 
-
-Docker must already be running. Postgres is published on host port **55432**. SonarQube is at <http://localhost:9000> (`admin` / `admin` on the first login).
-
-```bash
-python3 -m pip install --user 'ansible>=9,<11'
-export PATH="$HOME/.local/bin:$PATH"
-ansible-galaxy collection install -r requirements.yml
-
-sudo sysctl -w vm.max_map_count=262144
-
-ansible-playbook playbooks/postgres-sonarqube.yml
-docker exec -it sonar-postgres psql -U sonar -d sonar -c '\l'
-```
-
-Run the playbook a second time to confirm it does not recreate the database.
-
----
 
 ## References
 

@@ -1,10 +1,10 @@
-#!/usr/bin/env bash
-# Usage: source scripts/load-env.sh && ansible-playbook ...
+#!/bin/sh
+# Usage: . scripts/load-env.sh && ansible-playbook ...
 
 if [ -f .env ]; then
   set -a
   # shellcheck disable=SC1091
-  if ! source .env; then
+  if ! . ./.env; then
     set +a
     echo "Error: .env could not be loaded; use shell-compatible KEY=value entries"
     return 1 2>/dev/null || exit 1
