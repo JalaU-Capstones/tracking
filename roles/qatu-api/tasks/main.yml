@@ -179,62 +179,156 @@
         group: "{{ qatu_group }}"
         mode: "0750"
 
+    - name: Check retained active slot
+      ansible.builtin.stat:
+        path: "{{ qatu_api_state_dir }}/active-slot"
+      register: qatu_api_active_slot_stat
+
     - name: Read retained active slot
       ansible.builtin.slurp:
         src: "{{ qatu_api_state_dir }}/active-slot"
       register: qatu_api_active_slot_file
+      when:
+        - qatu_api_active_slot_stat.stat.exists | default(false)
+        - qatu_api_active_slot_stat.stat.isreg | default(false)
+        - qatu_api_active_slot_stat.stat.size | default(0) | int > 0
       failed_when: false
 
-    - name: Set active slot and candidate slot
+    - name: Set active slot and rollback request
       ansible.builtin.set_fact:
         qatu_api_active_slot: >-
-          {{ (qatu_api_active_slot_file.content | b64decode | trim)
-             if qatu_api_active_slot_file is succeeded
-             else 'blue' }}
+          {{
+            (
+              qatu_api_active_slot_file.content
+              | b64decode
+              | trim
+              | lower
+            )
+            if (
+              qatu_api_active_slot_file is not skipped
+              and qatu_api_active_slot_file.content is defined
+              and not (qatu_api_active_slot_file.failed | default(false))
+            )
+            else 'none'
+          }}
         qatu_api_rollback_requested: "{{ qatu_api_rollback | default(false) | bool }}"
 
     - name: Normalize active slot
       ansible.builtin.set_fact:
-        qatu_api_active_slot: "{{ qatu_api_active_slot | lower }}"
-
-    - name: Assert active slot state
-      ansible.builtin.assert:
-        that:
-          - qatu_api_active_slot in ['blue', 'green']
-        fail_msg: "Blue/Green state contains an invalid active slot."
+        qatu_api_active_slot: >-
+          {{ qatu_api_active_slot
+             if qatu_api_active_slot in ['blue', 'green']
+             else 'none' }}
 
     - name: Select deployment candidate and prior slot
       ansible.builtin.set_fact:
-        qatu_api_candidate_slot: "{{ 'green' if qatu_api_active_slot == 'blue' else 'blue' }}"
+        qatu_api_candidate_slot: >-
+          {{
+            'blue'
+            if qatu_api_active_slot == 'none'
+            else ('green' if qatu_api_active_slot == 'blue' else 'blue')
+          }}
         qatu_api_prior_slot: "{{ qatu_api_active_slot }}"
+
+    - name: Check retained previous slot
+      ansible.builtin.stat:
+        path: "{{ qatu_api_state_dir }}/previous-slot"
+      register: qatu_api_previous_slot_stat
 
     - name: Read retained previous slot
       ansible.builtin.slurp:
         src: "{{ qatu_api_state_dir }}/previous-slot"
       register: qatu_api_previous_slot_file
+      when:
+        - qatu_api_previous_slot_stat.stat.exists | default(false)
+        - qatu_api_previous_slot_stat.stat.isreg | default(false)
+        - qatu_api_previous_slot_stat.stat.size | default(0) | int > 0
       failed_when: false
 
     - name: Override candidate for rollback
       ansible.builtin.set_fact:
         qatu_api_candidate_slot: >-
-          {{ (qatu_api_previous_slot_file.content | b64decode | trim)
-             if qatu_api_rollback_requested and qatu_api_previous_slot_file is succeeded
-             else qatu_api_candidate_slot }}
+          {{
+            (
+              qatu_api_previous_slot_file.content
+              | b64decode
+              | trim
+              | lower
+            )
+            if (
+              qatu_api_rollback_requested
+              and qatu_api_previous_slot_file is not skipped
+              and qatu_api_previous_slot_file.content is defined
+              and not (qatu_api_previous_slot_file.failed | default(false))
+            )
+            else qatu_api_candidate_slot
+          }}
+
+    - name: Check retained previous release for rollback
+      ansible.builtin.stat:
+        path: "{{ qatu_api_state_dir }}/previous-release.json"
+      register: qatu_api_previous_release_stat
+      when: qatu_api_rollback_requested
 
     - name: Read retained previous release for rollback
       ansible.builtin.slurp:
         src: "{{ qatu_api_state_dir }}/previous-release.json"
       register: qatu_api_previous_release_file
-      failed_when: false
-      when: qatu_api_rollback_requested
-
-    - name: Restore previous release pin for rollback
-      ansible.builtin.set_fact:
-        api_image: "{{ (qatu_api_previous_release_file.content | b64decode | from_json).image }}"
-        api_image_version: "{{ (qatu_api_previous_release_file.content | b64decode | from_json).image_version }}"
       when:
         - qatu_api_rollback_requested
-        - qatu_api_previous_release_file is succeeded
+        - qatu_api_previous_release_stat.stat.exists | default(false)
+        - qatu_api_previous_release_stat.stat.isreg | default(false)
+        - qatu_api_previous_release_stat.stat.size | default(0) | int > 0
+      failed_when: false
+
+    - name: Restore previous release pin for rollback
+      when:
+        - qatu_api_rollback_requested
+        - qatu_api_previous_release_file is not skipped
+        - qatu_api_previous_release_file.content is defined
+        - not (qatu_api_previous_release_file.failed | default(false))
+      block:
+        - name: Parse retained previous release metadata
+          ansible.builtin.set_fact:
+            api_image: >-
+              {{
+                (
+                  qatu_api_previous_release_file.content
+                  | b64decode
+                  | from_json
+                ).image
+                | default('')
+              }}
+            api_image_version: >-
+              {{
+                (
+                  qatu_api_previous_release_file.content
+                  | b64decode
+                  | from_json
+                ).image_version
+                | default('')
+              }}
+      rescue:
+        - name: Mark corrupt previous release metadata
+          ansible.builtin.set_fact:
+            api_image: ""
+            api_image_version: ""
+
+    - name: Assert rollback state is complete
+      ansible.builtin.assert:
+        that:
+          - qatu_api_previous_slot_file is not skipped
+          - qatu_api_previous_slot_file.content is defined
+          - not (qatu_api_previous_slot_file.failed | default(false))
+          - qatu_api_previous_release_file is not skipped
+          - qatu_api_previous_release_file.content is defined
+          - not (qatu_api_previous_release_file.failed | default(false))
+          - api_image is defined
+          - api_image | length > 0
+          - api_image_version is defined
+          - api_image_version | length > 0
+        fail_msg: "Rollback aborted: retained slot or previous-release metadata is missing or corrupt."
+      when: qatu_api_rollback_requested
 
     - name: Assert rollback target differs from active slot
       ansible.builtin.assert:
@@ -345,53 +439,6 @@
     - name: Retain candidate release metadata
       ansible.builtin.copy:
         dest: "{{ qatu_api_state_dir }}/candidate-release.json"
-        owner: root
-        group: "{{ qatu_group }}"
-        mode: "0640"
-        content: |
-          {
-            "slot": "{{ qatu_api_candidate_slot }}",
-            "container": "qatu-api-{{ qatu_api_candidate_slot }}",
-            "image": "{{ api_image }}",
-            "image_version": "{{ api_image_version }}",
-            "sha": "{{ lookup('env', 'DEPLOYMENT_SHA') | default('unknown', true) }}"
-          }
-
-    - name: Retain previous slot and release
-      ansible.builtin.copy:
-        dest: "{{ qatu_api_state_dir }}/previous-slot"
-        owner: root
-        group: "{{ qatu_group }}"
-        mode: "0640"
-        content: "{{ qatu_api_active_slot }}\n"
-
-    - name: Read previous active release metadata
-      ansible.builtin.slurp:
-        src: "{{ qatu_api_state_dir }}/active-release.json"
-      register: qatu_api_active_release_file
-      failed_when: false
-
-    - name: Retain previous release metadata
-      ansible.builtin.copy:
-        dest: "{{ qatu_api_state_dir }}/previous-release.json"
-        owner: root
-        group: "{{ qatu_group }}"
-        mode: "0640"
-        content: >-
-          {{ qatu_api_active_release_file.content | b64decode
-             if qatu_api_active_release_file is succeeded else '{}\n' }}
-
-    - name: Record new active slot
-      ansible.builtin.copy:
-        dest: "{{ qatu_api_state_dir }}/active-slot"
-        owner: root
-        group: "{{ qatu_group }}"
-        mode: "0640"
-        content: "{{ qatu_api_candidate_slot }}\n"
-
-    - name: Record new active release metadata
-      ansible.builtin.copy:
-        dest: "{{ qatu_api_state_dir }}/active-release.json"
         owner: root
         group: "{{ qatu_group }}"
         mode: "0640"
