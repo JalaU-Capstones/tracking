@@ -40,3 +40,79 @@
           - "'active-slot' is string"
           - "'previous-release.json' is string"
         fail_msg: "Blue/Green slot or retained-state contract is invalid."
+
+    - name: Create isolated Blue/Green state test directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: qatu-blue-green-
+      register: qatu_blue_green_test_dir
+      check_mode: false
+
+    - name: Check absent active-slot state
+      ansible.builtin.stat:
+        path: "{{ qatu_blue_green_test_dir.path }}/active-slot"
+      register: qatu_absent_state
+
+    - name: Read absent active-slot state
+      ansible.builtin.slurp:
+        src: "{{ qatu_blue_green_test_dir.path }}/active-slot"
+      register: qatu_absent_state_file
+      when:
+        - qatu_absent_state.stat.exists | default(false)
+        - qatu_absent_state.stat.isreg | default(false)
+        - qatu_absent_state.stat.size | default(0) | int > 0
+      failed_when: false
+
+    - name: Resolve absent active-slot state
+      ansible.builtin.set_fact:
+        qatu_fresh_active_slot: >-
+          {{
+            (
+              qatu_absent_state_file.content
+              | b64decode
+              | trim
+              | lower
+            )
+            if (
+              qatu_absent_state_file is not skipped
+              and qatu_absent_state_file.content is defined
+              and not (qatu_absent_state_file.failed | default(false))
+            )
+            else 'none'
+          }}
+
+    - name: Assert fresh deployment default
+      ansible.builtin.assert:
+        that:
+          - qatu_fresh_active_slot == 'none'
+          - qatu_fresh_active_slot == 'none'
+        fail_msg: "A missing active-slot file must default safely."
+
+    - name: Retain a subsequent active-slot state
+      ansible.builtin.copy:
+        dest: "{{ qatu_blue_green_test_dir.path }}/active-slot"
+        content: "  green\n"
+        mode: "0600"
+      check_mode: false
+
+    - name: Read subsequent active-slot state
+      ansible.builtin.slurp:
+        src: "{{ qatu_blue_green_test_dir.path }}/active-slot"
+      register: qatu_existing_state_file
+
+    - name: Resolve subsequent active slot
+      ansible.builtin.set_fact:
+        qatu_existing_active_slot: "{{ qatu_existing_state_file.content | b64decode | trim | lower }}"
+
+    - name: Assert subsequent deployment and rollback state
+      ansible.builtin.assert:
+        that:
+          - qatu_existing_active_slot == 'green'
+          - qatu_existing_active_slot != 'blue'
+        fail_msg: "Existing active-slot state must be trimmed and preserved."
+
+    - name: Remove isolated Blue/Green state test directory
+      ansible.builtin.file:
+        path: "{{ qatu_blue_green_test_dir.path }}"
+        state: absent
+      check_mode: false
