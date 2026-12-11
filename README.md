@@ -112,6 +112,18 @@ bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/host
 
 ## Production safety
 
+Production API deployments use Blue/Green slots:
+
+- `qatu-api-blue` and `qatu-api-green` are two explicit Docker containers.
+- The active slot is retained in `{{ qatu_base_dir }}/api/blue-green-state/active-slot`.
+- The prior slot and release are retained in `previous-slot`, `previous-release.json`, and `active-release.json`.
+- The candidate is deployed without changing `qatu-lb`, then container state and `/health` are retried.
+- Only after validation succeeds are the active slot and release metadata switched and `qatu-lb` reloaded.
+- A failed candidate leaves both traffic routing and the active slot unchanged.
+
+See [Blue/Green production guide](.docs/BLUE-GREEN-PRODUCTION.md) for state,
+validation, rollback, image pin, and troubleshooting procedures.
+
 Both environments use `playbooks/deploy.yml`. The inventory selects
 the target. CI does not run that full playbook and does not deploy
 production. An operator still deploys production manually.

@@ -16,6 +16,7 @@ services:
       - "{{ reverse_proxy_config_dir }}/nginx.conf:/etc/nginx/nginx.conf:ro"
     networks:
       - {{ qatu_edge_network }}
+      - {{ qatu_net_network }}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:{{ lb_http_port }}/health"]
       interval: 30s
@@ -25,4 +26,6 @@ services:
 
 networks:
   {{ qatu_edge_network }}:
+    external: true
+  {{ qatu_net_network }}:
     external: true

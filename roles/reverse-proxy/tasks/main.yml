@@ -26,6 +26,82 @@
     state: present
   tags: [reverse-proxy, network]
 
+- name: Check active API slot before LB switch
+  ansible.builtin.stat:
+    path: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-slot"
+  register: qatu_api_active_slot_stat
+  tags: [reverse-proxy, config]
+
+- name: Read active API slot before LB switch
+  ansible.builtin.slurp:
+    src: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-slot"
+  register: qatu_api_active_slot_file
+  when:
+    - qatu_api_active_slot_stat.stat.exists | default(false)
+    - qatu_api_active_slot_stat.stat.isreg | default(false)
+    - qatu_api_active_slot_stat.stat.size | default(0) | int > 0
+  failed_when: false
+  tags: [reverse-proxy, config]
+
+- name: Set previous active slot fact
+  ansible.builtin.set_fact:
+    qatu_api_previous_active_slot: >-
+      {{
+        (
+          qatu_api_active_slot_file.content
+          | b64decode
+          | trim
+          | lower
+        )
+        if (
+          qatu_api_active_slot_file is not skipped
+          and qatu_api_active_slot_file.content is defined
+          and not (qatu_api_active_slot_file.failed | default(false))
+        )
+        else 'none'
+      }}
+  tags: [reverse-proxy, config]
+
+- name: Normalize previous active slot fact
+  ansible.builtin.set_fact:
+    qatu_api_previous_active_slot: >-
+      {{ qatu_api_previous_active_slot
+         if qatu_api_previous_active_slot in ['blue', 'green']
+         else 'none' }}
+  tags: [reverse-proxy, config]
+
+- name: Check active release metadata before LB switch
+  ansible.builtin.stat:
+    path: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-release.json"
+  register: qatu_api_active_release_stat
+  tags: [reverse-proxy, config]
+
+- name: Read active release metadata before LB switch
+  ansible.builtin.slurp:
+    src: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-release.json"
+  register: qatu_api_active_release_file
+  when:
+    - qatu_api_active_release_stat.stat.exists | default(false)
+    - qatu_api_active_release_stat.stat.isreg | default(false)
+    - qatu_api_active_release_stat.stat.size | default(0) | int > 0
+  failed_when: false
+  tags: [reverse-proxy, config]
+
+- name: Set active API container for LB routing
+  ansible.builtin.set_fact:
+    qatu_api_active_container_name: >-
+      {{
+        qatu_api_active_container_name
+        if qatu_api_active_container_name is defined
+        else (
+          'qatu-api-' ~
+          (qatu_api_previous_active_slot
+           if qatu_api_previous_active_slot != 'none'
+           else 'blue')
+        )
+      }}
+  tags: [reverse-proxy, config]
+
 - name: Ensure lb config directory exists
   ansible.builtin.file:
     path: "{{ reverse_proxy_config_dir }}"
@@ -42,7 +118,6 @@
     owner: root
     group: "{{ qatu_group }}"
     mode: "0640"
-  notify: reload lb nginx
   tags: [reverse-proxy, config]
 
 - name: Render lb compose file
@@ -68,3 +143,103 @@
     pull: never
   register: lb_compose
   tags: [reverse-proxy, compose]
+
+- name: Validate LB Nginx configuration
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ lb_container_name }}"
+      - nginx
+      - -t
+  changed_when: false
+  tags: [reverse-proxy, switch]
+
+- name: Reload LB Nginx
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ lb_container_name }}"
+      - nginx
+      - -s
+      - reload
+  changed_when: true
+  tags: [reverse-proxy, switch]
+
+- name: Verify LB health after switch
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ lb_container_name }}"
+      - wget
+      - -q
+      - -O
+      - /dev/null
+      - "http://127.0.0.1:{{ lb_http_port }}/health"
+  register: qatu_lb_health
+  changed_when: false
+  retries: "{{ qatu_api_health_retries | default(30) }}"
+  delay: "{{ qatu_api_health_delay | default(5) }}"
+  until: qatu_lb_health.rc == 0
+  tags: [reverse-proxy, switch]
+
+- name: Retain previous slot after successful LB switch
+  ansible.builtin.copy:
+    dest: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/previous-slot"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+    content: "{{ qatu_api_previous_active_slot }}\n"
+  when: qatu_api_active_container_name is defined
+  tags: [reverse-proxy, switch]
+
+- name: Retain previous release after successful LB switch
+  ansible.builtin.copy:
+    dest: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/previous-release.json"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+    content: >-
+      {{
+        qatu_api_active_release_file.content | b64decode
+        if (
+          qatu_api_active_release_file is not skipped
+          and qatu_api_active_release_file.content is defined
+          and not (qatu_api_active_release_file.failed | default(false))
+        )
+        else '{}\n'
+      }}
+  when: qatu_api_active_container_name is defined
+  tags: [reverse-proxy, switch]
+
+- name: Record active slot after successful LB switch
+  ansible.builtin.copy:
+    dest: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-slot"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+    content: "{{ qatu_api_active_container_name | regex_replace('^qatu-api-', '') }}\n"
+  when: qatu_api_active_container_name is defined
+  tags: [reverse-proxy, switch]
+
+- name: Check candidate release metadata after LB switch
+  ansible.builtin.stat:
+    path: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/candidate-release.json"
+  register: qatu_api_candidate_release_stat
+  tags: [reverse-proxy, switch]
+
+- name: Record active release after successful LB switch
+  ansible.builtin.copy:
+    src: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/candidate-release.json"
+    dest: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-release.json"
+    remote_src: true
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+  when:
+    - qatu_api_candidate_release_stat.stat.exists | default(false)
+    - qatu_api_candidate_release_stat.stat.isreg | default(false)
+    - qatu_api_candidate_release_stat.stat.size | default(0) | int > 0
+  tags: [reverse-proxy, switch]
