@@ -1,6 +1,9 @@
 ---
 - name: Reload lb nginx
-  community.docker.docker_container_exec:
-    container: "{{ lb_container_name }}"
-    command: nginx -s reload
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      docker exec "{{ lb_container_name }}" nginx -t
+      docker exec "{{ lb_container_name }}" nginx -s reload
+  changed_when: true
   listen: reload lb nginx

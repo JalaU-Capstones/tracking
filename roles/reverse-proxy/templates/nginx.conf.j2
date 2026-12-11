@@ -29,8 +29,8 @@ http {
         # the environment inventory; leaving it in place
         # preserves that fallback toggle.
         location /v1/ {
-            set $client_upstream "http://{{ client_container_name }}:{{ client_internal_port }}";
-            proxy_pass $client_upstream$request_uri;
+            set $api_upstream "http://{{ qatu_api_active_container_name | default(api_container_name) }}:{{ api_internal_port }}";
+            proxy_pass $api_upstream$request_uri;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;

@@ -107,6 +107,7 @@
     name: "{{ api_image }}"
     source: pull
     state: present
+  when: not (qatu_api_blue_green_enabled | default(false) | bool)
   tags: [qatu-api, image]
 
 - name: Start qatu-api compose stack
@@ -115,6 +116,7 @@
     state: present
     pull: never
     recreate: "{{ qatu_api_recreate }}"
+  when: not (qatu_api_blue_green_enabled | default(false) | bool)
   tags: [qatu-api, compose]
 
 - name: Wait for qatu-api health endpoint
@@ -133,6 +135,7 @@
   retries: "{{ qatu_api_health_retries }}"
   delay: "{{ qatu_api_health_delay }}"
   until: api_health.rc == 0
+  when: not (qatu_api_blue_green_enabled | default(false) | bool)
   tags: [qatu-api, wait]
 
 - name: Report qatu-api health check
@@ -140,6 +143,7 @@
     msg: >-
       qatu-api health check passed for {{ api_container_name }}
       on port {{ api_internal_port }}.
+  when: not (qatu_api_blue_green_enabled | default(false) | bool)
   tags: [qatu-api, wait]
 
 # Reference data only. Do not add the admin, sample-product,
@@ -157,6 +161,249 @@
       - 20261010000023-seed-roles.js
       - --seed
       - 20261010000024-seed-categories.js
-  when: seed_reference_data | default(false) | bool
+  when:
+    - seed_reference_data | default(false) | bool
+    - not (qatu_api_blue_green_enabled | default(false) | bool)
   changed_when: false
   tags: [qatu-api, seed]
+
+- name: Blue/Green deployment
+  when: qatu_api_blue_green_enabled | default(false) | bool
+  tags: [qatu-api, blue-green]
+  block:
+    - name: Ensure Blue/Green state directory exists
+      ansible.builtin.file:
+        path: "{{ qatu_api_state_dir }}"
+        state: directory
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0750"
+
+    - name: Read retained active slot
+      ansible.builtin.slurp:
+        src: "{{ qatu_api_state_dir }}/active-slot"
+      register: qatu_api_active_slot_file
+      failed_when: false
+
+    - name: Set active slot and candidate slot
+      ansible.builtin.set_fact:
+        qatu_api_active_slot: >-
+          {{ (qatu_api_active_slot_file.content | b64decode | trim)
+             if qatu_api_active_slot_file is succeeded
+             else 'blue' }}
+        qatu_api_rollback_requested: "{{ qatu_api_rollback | default(false) | bool }}"
+
+    - name: Normalize active slot
+      ansible.builtin.set_fact:
+        qatu_api_active_slot: "{{ qatu_api_active_slot | lower }}"
+
+    - name: Assert active slot state
+      ansible.builtin.assert:
+        that:
+          - qatu_api_active_slot in ['blue', 'green']
+        fail_msg: "Blue/Green state contains an invalid active slot."
+
+    - name: Select deployment candidate and prior slot
+      ansible.builtin.set_fact:
+        qatu_api_candidate_slot: "{{ 'green' if qatu_api_active_slot == 'blue' else 'blue' }}"
+        qatu_api_prior_slot: "{{ qatu_api_active_slot }}"
+
+    - name: Read retained previous slot
+      ansible.builtin.slurp:
+        src: "{{ qatu_api_state_dir }}/previous-slot"
+      register: qatu_api_previous_slot_file
+      failed_when: false
+
+    - name: Override candidate for rollback
+      ansible.builtin.set_fact:
+        qatu_api_candidate_slot: >-
+          {{ (qatu_api_previous_slot_file.content | b64decode | trim)
+             if qatu_api_rollback_requested and qatu_api_previous_slot_file is succeeded
+             else qatu_api_candidate_slot }}
+
+    - name: Read retained previous release for rollback
+      ansible.builtin.slurp:
+        src: "{{ qatu_api_state_dir }}/previous-release.json"
+      register: qatu_api_previous_release_file
+      failed_when: false
+      when: qatu_api_rollback_requested
+
+    - name: Restore previous release pin for rollback
+      ansible.builtin.set_fact:
+        api_image: "{{ (qatu_api_previous_release_file.content | b64decode | from_json).image }}"
+        api_image_version: "{{ (qatu_api_previous_release_file.content | b64decode | from_json).image_version }}"
+      when:
+        - qatu_api_rollback_requested
+        - qatu_api_previous_release_file is succeeded
+
+    - name: Assert rollback target differs from active slot
+      ansible.builtin.assert:
+        that:
+          - qatu_api_candidate_slot in ['blue', 'green']
+          - qatu_api_candidate_slot != qatu_api_active_slot
+        fail_msg: "Rollback requires a retained slot different from the active slot."
+      when: qatu_api_rollback_requested
+
+    - name: Set slot container and host-port variables
+      ansible.builtin.set_fact:
+        api_slot_container_name: "qatu-api-{{ qatu_api_candidate_slot }}"
+        api_slot_host_port: "{{ 5001 if qatu_api_candidate_slot == 'blue' else 5002 }}"
+
+    - name: Ensure candidate compose directory exists
+      ansible.builtin.file:
+        path: "{{ qatu_api_config_dir }}-{{ qatu_api_candidate_slot }}"
+        state: directory
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0750"
+
+    - name: Render candidate API runtime env file
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ qatu_api_config_dir }}-{{ qatu_api_candidate_slot }}/qatu-api.env"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Render candidate API compose file
+      ansible.builtin.template:
+        src: docker-compose.yml.j2
+        dest: "{{ qatu_api_config_dir }}-{{ qatu_api_candidate_slot }}/docker-compose.yml"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+      vars:
+        qatu_api_env_file: "{{ qatu_api_config_dir }}-{{ qatu_api_candidate_slot }}/qatu-api.env"
+
+    - name: Pull candidate API image
+      community.docker.docker_image:
+        name: "{{ api_image }}"
+        source: pull
+        state: present
+
+    - name: Start candidate API slot
+      community.docker.docker_compose_v2:
+        project_src: "{{ qatu_api_config_dir }}-{{ qatu_api_candidate_slot }}"
+        state: present
+        pull: never
+        recreate: always
+
+    - name: Wait for candidate container state
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - "--format={{ '{{.State.Status}} {{.State.Health.Status}}' }}"
+          - "qatu-api-{{ qatu_api_candidate_slot }}"
+      register: qatu_api_candidate_state
+      changed_when: false
+      retries: "{{ qatu_api_health_retries }}"
+      delay: "{{ qatu_api_health_delay }}"
+      until:
+        - qatu_api_candidate_state.rc == 0
+        - qatu_api_candidate_state.stdout is search("running healthy")
+
+    - name: Probe candidate health and readiness
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "qatu-api-{{ qatu_api_candidate_slot }}"
+          - wget
+          - -q
+          - -O
+          - /dev/null
+          - "http://127.0.0.1:{{ api_internal_port }}{{ qatu_api_ready_path }}"
+      register: qatu_api_candidate_health
+      changed_when: false
+      retries: "{{ qatu_api_health_retries }}"
+      delay: "{{ qatu_api_health_delay }}"
+      until: qatu_api_candidate_health.rc == 0
+
+    - name: Report candidate validation
+      ansible.builtin.debug:
+        msg:
+          - "Candidate slot {{ qatu_api_candidate_slot }} passed container and health validation."
+          - "Traffic remains on active slot {{ qatu_api_active_slot }} until LB reload succeeds."
+
+    - name: Seed candidate reference data
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "qatu-api-{{ qatu_api_candidate_slot }}"
+          - sequelize-cli
+          - db:seed
+          - --seed
+          - 20261010000023-seed-roles.js
+          - --seed
+          - 20261010000024-seed-categories.js
+      when: seed_reference_data | default(false) | bool
+      changed_when: false
+
+    - name: Retain candidate release metadata
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir }}/candidate-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: |
+          {
+            "slot": "{{ qatu_api_candidate_slot }}",
+            "container": "qatu-api-{{ qatu_api_candidate_slot }}",
+            "image": "{{ api_image }}",
+            "image_version": "{{ api_image_version }}",
+            "sha": "{{ lookup('env', 'DEPLOYMENT_SHA') | default('unknown', true) }}"
+          }
+
+    - name: Retain previous slot and release
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir }}/previous-slot"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: "{{ qatu_api_active_slot }}\n"
+
+    - name: Read previous active release metadata
+      ansible.builtin.slurp:
+        src: "{{ qatu_api_state_dir }}/active-release.json"
+      register: qatu_api_active_release_file
+      failed_when: false
+
+    - name: Retain previous release metadata
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir }}/previous-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: >-
+          {{ qatu_api_active_release_file.content | b64decode
+             if qatu_api_active_release_file is succeeded else '{}\n' }}
+
+    - name: Record new active slot
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir }}/active-slot"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: "{{ qatu_api_candidate_slot }}\n"
+
+    - name: Record new active release metadata
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir }}/active-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: |
+          {
+            "slot": "{{ qatu_api_candidate_slot }}",
+            "container": "qatu-api-{{ qatu_api_candidate_slot }}",
+            "image": "{{ api_image }}",
+            "image_version": "{{ api_image_version }}",
+            "sha": "{{ lookup('env', 'DEPLOYMENT_SHA') | default('unknown', true) }}"
+          }
+
+    - name: Set active container fact for LB
+      ansible.builtin.set_fact:
+        qatu_api_active_container_name: "qatu-api-{{ qatu_api_candidate_slot }}"

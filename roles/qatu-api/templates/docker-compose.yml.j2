@@ -3,7 +3,7 @@
 services:
   api:
     image: {{ api_image }}
-    container_name: {{ api_container_name }}
+    container_name: {{ api_slot_container_name | default(api_container_name) }}
     restart: unless-stopped
     env_file:
       - "{{ qatu_api_env_file }}"
@@ -12,8 +12,13 @@ services:
       - FRONTEND_URL={{ frontend_url }}
       - ALLOWED_ORIGINS={{ cors_allowed_origins | default(frontend_url) }}
       - CORS_ORIGINS={{ cors_allowed_origins | default(frontend_url) }}
+{% if api_slot_host_port is defined %}
     ports:
-      - "{{ api_host_port }}:{{ api_internal_port }}"
+      - "{{ api_slot_host_port }}:{{ api_internal_port }}"
+{% else %}
+    expose:
+      - "{{ api_internal_port }}"
+{% endif %}
     networks:
       - {{ qatu_net_network }}
       - {{ qatu_backend_network }}

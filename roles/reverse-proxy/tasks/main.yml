@@ -26,6 +26,20 @@
     state: present
   tags: [reverse-proxy, network]
 
+- name: Read active API slot for LB routing
+  ansible.builtin.slurp:
+    src: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-slot"
+  register: qatu_api_active_slot_file
+  failed_when: false
+  tags: [reverse-proxy, config]
+
+- name: Set active API container for LB routing
+  ansible.builtin.set_fact:
+    qatu_api_active_container_name: >-
+      qatu-api-{{ (qatu_api_active_slot_file.content | b64decode | trim)
+      if qatu_api_active_slot_file is succeeded else 'blue' }}
+  tags: [reverse-proxy, config]
+
 - name: Ensure lb config directory exists
   ansible.builtin.file:
     path: "{{ reverse_proxy_config_dir }}"

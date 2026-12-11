@@ -50,6 +50,7 @@ validate:
       -i inventory/ubuntu-check.ini -e docker_install_enabled=false
     - ansible-playbook playbooks/deploy.yml -i inventories/dev/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-dev-api.yml -i inventories/dev/hosts.yml --syntax-check
+    - ansible-playbook playbooks/deploy-prod-api-rollback.yml -i inventories/prod/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-sonarqube.yml -i inventories/dev/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy.yml -i inventories/prod/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-sonarqube.yml -i inventories/prod/hosts.yml --syntax-check

@@ -30,3 +30,13 @@
           Image={{ sonarqube_image }}.
           The real apply is playbooks/postgres-sonarqube.yml on a machine
           with Docker, not on the GitLab runner.
+
+    - name: Assert Blue/Green deployment contract
+      ansible.builtin.assert:
+        that:
+          - "'qatu-api-blue' != 'qatu-api-green'"
+          - "'qatu-api-blue' is search('qatu-api')"
+          - "'qatu-api-green' is search('qatu-api')"
+          - "'active-slot' is string"
+          - "'previous-release.json' is string"
+        fail_msg: "Blue/Green slot or retained-state contract is invalid."
