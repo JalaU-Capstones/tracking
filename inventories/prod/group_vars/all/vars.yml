@@ -22,11 +22,16 @@ qatu_group: "{{ lookup('env', 'QATU_GROUP') | default('qatu', true) }}"
 # latest, DEV-X.Y.Z, and vX.Y.Z fail the play.
 registry_host: "{{ lookup('env', 'REGISTRY_HOST') | default('ghcr.io', true) }}"
 ghcr_registry_required: "{{ lookup('env', 'GHCR_REGISTRY_REQUIRED') | default('false', true) | bool }}"
-api_image: "{{ lookup('env', 'API_IMAGE') | default('ghcr.io/jalau-capstones/qatu-api:LTS-3.1.0', true) }}"
-api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('LTS-3.1.0', true) }}"
+api_image: "{{ lookup('env', 'API_IMAGE') | default('ghcr.io/jalau-capstones/qatu-api:LTS-3.3.0', true) }}"
+api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('LTS-3.3.0', true) }}"
 client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capstones/qatu-client:LTS-3.1.0', true) }}"
 client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('LTS-3.1.0', true) }}"
 require_lts_image: true
+qatu_api_blue_green_enabled: true
+qatu_api_state_dir: "{{ qatu_base_dir }}/api/blue-green-state"
+qatu_api_health_retries: 30
+qatu_api_health_delay: 5
+qatu_api_ready_path: "/health"
 seed_reference_data: true
 
 # SonarQube is dev-only; production deploys must not expect its variables.

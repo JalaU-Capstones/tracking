@@ -32,8 +32,6 @@
       tags: [common]
     - role: docker
       tags: [docker]
-    - role: reverse-proxy
-      tags: [reverse-proxy]
     - role: sonarqube
       tags: [sonarqube]
       when: sonarqube_enabled | default(false) | bool
@@ -41,5 +39,7 @@
       tags: [qatu-rabbitmq]
     - role: qatu-api
       tags: [qatu-api]
+    - role: reverse-proxy
+      tags: [reverse-proxy]
     - role: qatu-client
       tags: [qatu-client]

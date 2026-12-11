@@ -1,0 +1,24 @@
+---
+# Roll back the production API by switching LB traffic to the retained prior slot.
+# The previous slot and image metadata are verified before qatu-lb is reloaded.
+- name: Roll back the production API
+  hosts: qatu_servers
+  gather_facts: false
+  become: true
+  vars:
+    qatu_api_rollback: true
+  pre_tasks:
+    - name: Validate rollback bastion configuration
+      ansible.builtin.assert:
+        that:
+          - bastion_user | default('') | length > 0
+          - bastion_host | default('') | length > 0
+        fail_msg: "BASTION_USER and BASTION_HOST must be set before rollback."
+
+    - name: Gather host facts
+      ansible.builtin.setup:
+  roles:
+    - role: qatu-api
+      tags: [qatu-api]
+    - role: reverse-proxy
+      tags: [reverse-proxy]
