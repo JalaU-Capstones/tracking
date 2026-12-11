@@ -12,6 +12,15 @@ if [ -f .env ]; then
   set +a
   echo "Environment variables loaded from .env"
 else
-  echo "Error: .env file not found - copy .env.example to .env and configure it"
-  return 1 2>/dev/null || exit 1
+  # CI and CD scripts export all inventory lookups directly. In that mode,
+  # a local .env file is optional.
+  if [ -n "${TARGET_HOST_IP:-}" ] ||
+     [ -n "${TARGET_SSH_USER:-}" ] ||
+     [ -n "${PUBLIC_HOSTNAME:-}" ]; then
+    echo "Environment variables loaded from exported CI/CD variables"
+  else
+    echo "Error: .env file not found and required environment variables are not exported"
+    echo "Copy .env.example to .env or export TARGET_HOST_IP, TARGET_SSH_USER, and PUBLIC_HOSTNAME"
+    return 1 2>/dev/null || exit 1
+  fi
 fi
