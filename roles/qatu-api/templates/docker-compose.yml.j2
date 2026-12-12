@@ -16,8 +16,8 @@ services:
     ports:
       - "{{ api_slot_host_port }}:{{ api_internal_port }}"
 {% else %}
-    expose:
-      - "{{ api_internal_port }}"
+    ports:
+      - "{{ api_host_port | default('5000') }}:{{ api_internal_port }}"
 {% endif %}
     networks:
       - {{ qatu_net_network }}

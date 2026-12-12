@@ -39,6 +39,19 @@
           ghcr.io/jalau-capstones/qatu-api:DEV-3.2.0.
           latest, vX.Y.Z, and LTS-X.Y.Z are refused.
 
+    - name: Validate development API ports
+      ansible.builtin.assert:
+        that:
+          - api_internal_port is defined
+          - api_internal_port | string | int > 0
+          - api_internal_port | string | int < 65536
+          - api_host_port is defined
+          - api_host_port | string | int > 0
+          - api_host_port | string | int < 65536
+        fail_msg: >-
+          API_INTERNAL_PORT and API_HOST_PORT must be valid host/container
+          port numbers. The development host port defaults to 5000.
+
     - name: Gather host facts
       ansible.builtin.setup:
   roles:
