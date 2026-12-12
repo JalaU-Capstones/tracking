@@ -26,10 +26,17 @@
     state: present
   tags: [reverse-proxy, network]
 
+- name: Set recreate-mode API container for LB routing
+  ansible.builtin.set_fact:
+    qatu_api_active_container_name: "{{ api_container_name }}"
+  when: not (qatu_api_blue_green_enabled | default(false) | bool)
+  tags: [reverse-proxy, config]
+
 - name: Check active API slot before LB switch
   ansible.builtin.stat:
     path: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-slot"
   register: qatu_api_active_slot_stat
+  when: qatu_api_blue_green_enabled | default(false) | bool
   tags: [reverse-proxy, config]
 
 - name: Read active API slot before LB switch
@@ -37,6 +44,7 @@
     src: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-slot"
   register: qatu_api_active_slot_file
   when:
+    - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_slot_stat.stat.exists | default(false)
     - qatu_api_active_slot_stat.stat.isreg | default(false)
     - qatu_api_active_slot_stat.stat.size | default(0) | int > 0
@@ -60,6 +68,7 @@
         )
         else 'none'
       }}
+  when: qatu_api_blue_green_enabled | default(false) | bool
   tags: [reverse-proxy, config]
 
 - name: Normalize previous active slot fact
@@ -68,12 +77,14 @@
       {{ qatu_api_previous_active_slot
          if qatu_api_previous_active_slot in ['blue', 'green']
          else 'none' }}
+  when: qatu_api_blue_green_enabled | default(false) | bool
   tags: [reverse-proxy, config]
 
 - name: Check active release metadata before LB switch
   ansible.builtin.stat:
     path: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-release.json"
   register: qatu_api_active_release_stat
+  when: qatu_api_blue_green_enabled | default(false) | bool
   tags: [reverse-proxy, config]
 
 - name: Read active release metadata before LB switch
@@ -81,6 +92,7 @@
     src: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-release.json"
   register: qatu_api_active_release_file
   when:
+    - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_release_stat.stat.exists | default(false)
     - qatu_api_active_release_stat.stat.isreg | default(false)
     - qatu_api_active_release_stat.stat.size | default(0) | int > 0
@@ -100,6 +112,7 @@
            else 'blue')
         )
       }}
+  when: qatu_api_blue_green_enabled | default(false) | bool
   tags: [reverse-proxy, config]
 
 - name: Ensure lb config directory exists
@@ -192,7 +205,9 @@
     group: "{{ qatu_group }}"
     mode: "0640"
     content: "{{ qatu_api_previous_active_slot }}\n"
-  when: qatu_api_active_container_name is defined
+  when:
+    - qatu_api_blue_green_enabled | default(false) | bool
+    - qatu_api_active_container_name is defined
   tags: [reverse-proxy, switch]
 
 - name: Retain previous release after successful LB switch
@@ -211,7 +226,9 @@
         )
         else '{}\n'
       }}
-  when: qatu_api_active_container_name is defined
+  when:
+    - qatu_api_blue_green_enabled | default(false) | bool
+    - qatu_api_active_container_name is defined
   tags: [reverse-proxy, switch]
 
 - name: Record active slot after successful LB switch
@@ -221,13 +238,16 @@
     group: "{{ qatu_group }}"
     mode: "0640"
     content: "{{ qatu_api_active_container_name | regex_replace('^qatu-api-', '') }}\n"
-  when: qatu_api_active_container_name is defined
+  when:
+    - qatu_api_blue_green_enabled | default(false) | bool
+    - qatu_api_active_container_name is defined
   tags: [reverse-proxy, switch]
 
 - name: Check candidate release metadata after LB switch
   ansible.builtin.stat:
     path: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/candidate-release.json"
   register: qatu_api_candidate_release_stat
+  when: qatu_api_blue_green_enabled | default(false) | bool
   tags: [reverse-proxy, switch]
 
 - name: Record active release after successful LB switch
@@ -239,6 +259,7 @@
     group: "{{ qatu_group }}"
     mode: "0640"
   when:
+    - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_candidate_release_stat.stat.exists | default(false)
     - qatu_api_candidate_release_stat.stat.isreg | default(false)
     - qatu_api_candidate_release_stat.stat.size | default(0) | int > 0

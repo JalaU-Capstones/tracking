@@ -1,0 +1,24 @@
+---
+# Deploy only the Production API and reverse-proxy LB switch.
+# This targeted play intentionally excludes qatu-client, qatu-rabbitmq,
+# infrastructure, and SonarQube so an API-only release does not recreate
+# unrelated application services.
+- name: Deploy the Production API
+  hosts: qatu_servers
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Validate bastion configuration
+      ansible.builtin.assert:
+        that:
+          - bastion_user | default('') | length > 0
+          - bastion_host | default('') | length > 0
+        fail_msg: "BASTION_USER and BASTION_HOST must be set before deployment."
+
+    - name: Gather host facts
+      ansible.builtin.setup:
+  roles:
+    - role: qatu-api
+      tags: [qatu-api]
+    - role: reverse-proxy
+      tags: [reverse-proxy]
