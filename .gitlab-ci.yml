@@ -6,6 +6,7 @@ stages:
   - lint
   - validate
   - run-mock
+  - rollback
 
 workflow:
   rules:
@@ -50,6 +51,7 @@ validate:
       -i inventories/dev/hosts.yml -e docker_install_enabled=false
     - ansible-playbook playbooks/deploy.yml -i inventories/dev/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-dev-api.yml -i inventories/dev/hosts.yml --syntax-check
+    - ansible-playbook playbooks/deploy-dev-client.yml -i inventories/dev/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-prod-api.yml -i inventories/prod/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-prod-api-rollback.yml -i inventories/prod/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-sonarqube.yml -i inventories/dev/hosts.yml --syntax-check
@@ -68,3 +70,30 @@ run-mock:
     - pip install --no-cache-dir 'ansible>=9,<11'
     - ansible-galaxy collection install -r requirements.yml -p collections
     - ansible-playbook -i localhost, playbooks/ci-mock.yml
+
+# Protected manual production rollback. It never runs automatically.
+rollback-prod:
+  stage: rollback
+  image: python:3.12-slim
+  timeout: 45m
+  before_script: []
+  when: manual
+  allow_failure: false
+  environment:
+    name: production
+    action: rollback
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates
+    - pip install --no-cache-dir 'ansible>=9,<11'
+    - |
+      if [ "${ROLLBACK_CONFIRM:-}" != "ROLLBACK" ]; then
+        echo "Rollback refused: ROLLBACK_CONFIRM must equal ROLLBACK." >&2
+        exit 1
+      fi
+      if [ -z "${ROLLBACK_OPERATOR:-}" ] || [ -z "${ROLLBACK_REASON:-}" ]; then
+        echo "Rollback refused: ROLLBACK_OPERATOR and ROLLBACK_REASON are required." >&2
+        exit 1
+      fi
+    - sh scripts/prod-rollback.sh

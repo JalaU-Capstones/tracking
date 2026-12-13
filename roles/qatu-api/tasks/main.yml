@@ -265,6 +265,49 @@
           }}
         qatu_api_rollback_requested: "{{ qatu_api_rollback | default(false) | bool }}"
 
+    - name: Require protected rollback authorization
+      ansible.builtin.assert:
+        that:
+          - rollback_authorized | default(false) | bool
+          - rollback_operator | default('') | length > 0
+          - rollback_reason | default('') | length > 0
+        fail_msg: >-
+          Manual rollback requires ROLLBACK_AUTHORIZED=true,
+          ROLLBACK_OPERATOR, and ROLLBACK_REASON. Automated smoke
+          rollback supplies these values itself.
+        quiet: true
+      when: qatu_api_rollback_requested
+
+    - name: Validate optional rollback target LTS version
+      ansible.builtin.assert:
+        that:
+          - target_lts_version is match("LTS-[0-9]+\\.[0-9]+\\.[0-9]+$")
+        fail_msg: >-
+          TARGET_LTS_VERSION must be LTS-X.Y.Z. DEV-X.Y.Z, vX.Y.Z,
+          latest, and untagged values are refused.
+        quiet: true
+      when:
+        - qatu_api_rollback_requested
+        - target_lts_version | default('') | length > 0
+
+    - name: Check active release before rollback
+      ansible.builtin.stat:
+        path: "{{ qatu_api_state_dir }}/active-release.json"
+      register: qatu_api_rollback_active_release_stat
+      when: qatu_api_rollback_requested
+
+    - name: Read active release before rollback
+      ansible.builtin.slurp:
+        src: "{{ qatu_api_state_dir }}/active-release.json"
+      register: qatu_api_rollback_active_release_file
+      when:
+        - qatu_api_rollback_requested
+        - qatu_api_rollback_active_release_stat.stat.exists | default(false)
+        - qatu_api_rollback_active_release_stat.stat.isreg | default(false)
+        - qatu_api_rollback_active_release_stat.stat.size | default(0) | int > 0
+      failed_when: false
+
+
     - name: Normalize active slot
       ansible.builtin.set_fact:
         qatu_api_active_slot: >-
@@ -350,6 +393,14 @@
           ansible.builtin.set_fact:
             api_image: ""
             api_image_version: ""
+
+    - name: Apply explicit rollback target LTS version
+      ansible.builtin.set_fact:
+        api_image: "ghcr.io/jalau-capstones/qatu-api:{{ target_lts_version }}"
+        api_image_version: "{{ target_lts_version }}"
+      when:
+        - qatu_api_rollback_requested
+        - target_lts_version | default('') | length > 0
 
     - name: Assert rollback state is complete
       ansible.builtin.assert:
@@ -643,3 +694,66 @@
         name: qatu-api-green
         state: absent
       when: qatu_api_candidate_slot == 'green'
+
+    - name: Verify health after rollback
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ qatu_api_active_container_name | default(api_container_name) }}"
+          - wget
+          - -q
+          - -O
+          - /dev/null
+          - "http://127.0.0.1:{{ api_internal_port }}/health"
+      register: qatu_api_rollback_health
+      changed_when: false
+      retries: "{{ qatu_api_health_retries }}"
+      delay: "{{ qatu_api_health_delay }}"
+      until: qatu_api_rollback_health.rc == 0
+      when: qatu_api_rollback_requested
+
+    - name: Set rollback audit facts
+      ansible.builtin.set_fact:
+        qatu_api_rollback_from_version: >-
+          {{
+            (
+              qatu_api_rollback_active_release_file.content
+              | b64decode
+              | regex_search('"image_version"\s*:\s*"([^"]+)"', '\\1')
+              | default(['unknown'], true)
+              | first
+            )
+            if (
+              qatu_api_rollback_active_release_file is not skipped
+              and qatu_api_rollback_active_release_file.content is defined
+              and not (qatu_api_rollback_active_release_file.failed | default(false))
+            )
+            else 'unknown'
+          }}
+        qatu_api_rollback_slot: >-
+          {{ (qatu_api_active_container_name | default(api_container_name))
+             | regex_replace('^qatu-api-', '') }}
+        qatu_api_rollback_timestamp: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+      when: qatu_api_rollback_requested
+
+    - name: Record rollback audit entry
+      ansible.builtin.lineinfile:
+        path: "{{ qatu_api_state_dir }}/rollback-audit.log"
+        line: >-
+          {{
+            {
+              'timestamp': qatu_api_rollback_timestamp,
+              'trigger': rollback_audit_trigger | default('manual-protected'),
+              'actor': rollback_audit_actor | default(rollback_operator | default('unknown')),
+              'reason': rollback_audit_reason | default(rollback_reason | default('')),
+              'from_version': qatu_api_rollback_from_version | default('unknown'),
+              'to_version': api_image_version | default('unknown'),
+              'restored_slot': qatu_api_rollback_slot | default('unknown')
+            } | to_json
+          }}
+        create: true
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+      when: qatu_api_rollback_requested

@@ -3,10 +3,19 @@
 # This targeted play intentionally excludes qatu-client, qatu-rabbitmq,
 # infrastructure, and SonarQube so an API-only release does not recreate
 # unrelated application services.
+#
+# After the Blue/Green switch it runs the read-only production smoke suite.
+# If the suite or the RUN_SEEDS=false guard fails, the play automatically
+# restores the retained prior LTS release and fails the CI job. Failures
+# before the post-deploy validation are re-raised without changing traffic.
 - name: Deploy the Production API
   hosts: qatu_servers
   gather_facts: false
   become: true
+  vars:
+    prod_smoke_retries: "{{ lookup('env', 'SMOKE_RETRIES') | default('20', true) }}"
+    prod_smoke_retry_delay: "{{ lookup('env', 'SMOKE_RETRY_DELAY') | default('5', true) }}"
+    prod_smoke_timeout: "{{ lookup('env', 'SMOKE_TIMEOUT') | default('10', true) }}"
   pre_tasks:
     - name: Validate bastion configuration
       ansible.builtin.assert:
@@ -17,8 +26,137 @@
 
     - name: Gather host facts
       ansible.builtin.setup:
-  roles:
-    - role: qatu-api
-      tags: [qatu-api]
-    - role: reverse-proxy
-      tags: [reverse-proxy]
+  tasks:
+    - name: Deploy and verify the production API
+      block:
+        - name: Deploy the Blue/Green API candidate
+          ansible.builtin.include_role:
+            name: qatu-api
+
+        - name: Switch the reverse proxy to the active API slot
+          ansible.builtin.include_role:
+            name: reverse-proxy
+
+        - name: Run the production smoke suite
+          ansible.builtin.command:
+            argv:
+              - sh
+              - "{{ playbook_dir }}/../scripts/prod-smoke-test.sh"
+          args:
+            chdir: "{{ playbook_dir }}/.."
+          environment:
+            API_URL: "{{ api_url }}"
+            FRONTEND_URL: "{{ frontend_url }}"
+            SMOKE_RETRIES: "{{ prod_smoke_retries }}"
+            SMOKE_RETRY_DELAY: "{{ prod_smoke_retry_delay }}"
+            SMOKE_TIMEOUT: "{{ prod_smoke_timeout }}"
+            ENV_FILE_PATH: "{{ lookup('env', 'ENV_FILE_PATH') | default('', true) }}"
+          register: qatu_prod_smoke
+          changed_when: false
+
+        - name: Enforce RUN_SEEDS=false in the active API container
+          ansible.builtin.command:
+            argv:
+              - docker
+              - exec
+              - "{{ qatu_api_active_container_name | default(api_container_name) }}"
+              - printenv
+              - RUN_SEEDS
+          register: qatu_prod_run_seeds
+          changed_when: false
+          failed_when: qatu_prod_run_seeds.stdout | trim != 'false'
+
+      rescue:
+        - name: Identify whether post-deploy validation failed
+          ansible.builtin.set_fact:
+            qatu_prod_smoke_failed: >-
+              {{
+                (
+                  ansible_failed_task.name | default('')
+                ) in [
+                  'Run the production smoke suite',
+                  'Enforce RUN_SEEDS=false in the active API container'
+                ]
+              }}
+
+        - name: Restore the retained prior LTS release
+          when: qatu_prod_smoke_failed | bool
+          block:
+            - name: Check retained previous slot for automated rollback
+              ansible.builtin.stat:
+                path: "{{ qatu_api_state_dir }}/previous-slot"
+              register: qatu_prod_previous_slot_stat
+
+            - name: Read retained previous slot for automated rollback
+              ansible.builtin.slurp:
+                src: "{{ qatu_api_state_dir }}/previous-slot"
+              register: qatu_prod_previous_slot_file
+              when:
+                - qatu_prod_previous_slot_stat.stat.exists | default(false)
+                - qatu_prod_previous_slot_stat.stat.isreg | default(false)
+                - qatu_prod_previous_slot_stat.stat.size | default(0) | int > 0
+              failed_when: false
+
+            - name: Check retained previous release for automated rollback
+              ansible.builtin.stat:
+                path: "{{ qatu_api_state_dir }}/previous-release.json"
+              register: qatu_prod_previous_release_stat
+
+            - name: Read retained previous release for automated rollback
+              ansible.builtin.slurp:
+                src: "{{ qatu_api_state_dir }}/previous-release.json"
+              register: qatu_prod_previous_release_file
+              when:
+                - qatu_prod_previous_release_stat.stat.exists | default(false)
+                - qatu_prod_previous_release_stat.stat.isreg | default(false)
+                - qatu_prod_previous_release_stat.stat.size | default(0) | int > 0
+              failed_when: false
+
+            - name: Require retained rollback state before automated rollback
+              ansible.builtin.assert:
+                that:
+                  - qatu_prod_previous_slot_stat.stat.exists | default(false)
+                  - qatu_prod_previous_slot_stat.stat.isreg | default(false)
+                  - qatu_prod_previous_slot_stat.stat.size | default(0) | int > 0
+                  - qatu_prod_previous_release_stat.stat.exists | default(false)
+                  - qatu_prod_previous_release_stat.stat.isreg | default(false)
+                  - qatu_prod_previous_release_stat.stat.size | default(0) | int > 0
+                fail_msg: >-
+                  Automated rollback aborted: previous-slot or
+                  previous-release.json is missing, empty, or not a regular file.
+
+            - name: Restore the retained previous LTS release
+              ansible.builtin.include_role:
+                name: qatu-api
+              vars:
+                qatu_api_rollback: true
+                rollback_authorized: true
+                rollback_operator: >-
+                  {{ lookup('env', 'ROLLBACK_OPERATOR')
+                  or lookup('env', 'DEPLOYMENT_ACTOR')
+                  or 'ci' }}
+                rollback_reason: "Automated rollback after failed production smoke suite"
+                rollback_audit_trigger: automated-smoke-failure
+                rollback_audit_actor: >-
+                  {{ lookup('env', 'ROLLBACK_OPERATOR')
+                  or lookup('env', 'DEPLOYMENT_ACTOR')
+                  or 'ci' }}
+                rollback_audit_reason: "Automated rollback after failed production smoke suite"
+
+            - name: Re-apply the reverse proxy after automated rollback
+              ansible.builtin.include_role:
+                name: reverse-proxy
+
+            - name: Fail the deployment after automated rollback
+              ansible.builtin.fail:
+                msg: >-
+                  Production smoke validation failed. The retained previous LTS
+                  release was restored automatically and the failure is recorded
+                  in {{ qatu_api_state_dir }}/rollback-audit.log.
+
+        - name: Re-raise a deployment failure before post-deploy validation
+          ansible.builtin.fail:
+            msg: >-
+              Production deployment failed before post-deploy validation:
+              {{ ansible_failed_result.msg | default('see the Ansible output') }}
+          when: not qatu_prod_smoke_failed | bool

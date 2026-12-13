@@ -72,4 +72,64 @@
     project_src: "{{ qatu_client_config_dir }}"
     state: present
     pull: never
+    recreate: "{{ client_recreate }}"
   tags: [qatu-client, compose]
+
+- name: Wait for qatu-client health endpoint
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ client_container_name }}"
+      - wget
+      - -q
+      - -O
+      - /dev/null
+      - "http://127.0.0.1:{{ client_internal_port }}/healthz"
+  register: client_healthz
+  changed_when: false
+  retries: "{{ client_health_retries }}"
+  delay: "{{ client_health_delay }}"
+  until: client_healthz.rc == 0
+  tags: [qatu-client, wait]
+
+- name: Read qatu-client runtime config and response headers
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ client_container_name }}"
+      - sh
+      - -c
+      - |
+        set -eu
+        wget -S -O /tmp/qatu-config.js \
+          http://127.0.0.1:{{ client_internal_port }}/config.js \
+          2>/tmp/qatu-config.headers
+        printf '%s\n' '---HEADERS---'
+        cat /tmp/qatu-config.headers
+        printf '%s\n' '---BODY---'
+        cat /tmp/qatu-config.js
+  register: client_config_probe
+  changed_when: false
+  retries: "{{ client_health_retries }}"
+  delay: "{{ client_health_delay }}"
+  until: client_config_probe.rc == 0
+  tags: [qatu-client, wait]
+
+- name: Assert qatu-client runtime config is safe and uncached
+  ansible.builtin.assert:
+    that:
+      - "'200' in client_config_probe.stdout"
+      - client_config_probe.stdout is search('(?i)Cache-Control:.*no-store')
+      - "'window.APP_CONFIG' in client_config_probe.stdout"
+      - "'VITE_API_BASE_URL' in client_config_probe.stdout"
+      - "'VITE_SUPABASE_URL' in client_config_probe.stdout"
+      - "'VITE_SUPABASE_ANON_KEY' in client_config_probe.stdout"
+      - client_config_probe.stdout is not search('(?i)SERVICE_ROLE|JWT_SECRET|DATABASE_URL|CHANGEME')
+    fail_msg: >-
+      qatu-client /config.js must return 200 with Cache-Control: no-store,
+      define window.APP_CONFIG with the three public VITE_* values, and must
+      never contain backend secrets.
+    quiet: true
+  tags: [qatu-client, wait]

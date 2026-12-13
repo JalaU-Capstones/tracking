@@ -8,6 +8,12 @@
 # <env>/group_vars/all/vars.yml.
 
 qatu_client_config_dir: "{{ qatu_base_dir }}/client"
+# auto recreates only when the compose config changes.
+# The development playbook sets always so the running container is replaced
+# (Recreate strategy), mirroring roles/qatu-api.
+client_recreate: auto
+client_health_retries: 30
+client_health_delay: 5
 frontend_url: "{{ frontend_url | default('') }}"
 api_url: "{{ api_url | default('') }}"
 cors_allowed_origins: "{{ cors_allowed_origins | default(frontend_url | default('*')) }}"

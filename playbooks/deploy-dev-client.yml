@@ -1,0 +1,56 @@
+---
+# Recreate only the Development client from a published DEV-X.Y.Z image.
+# The client release pipeline runs this after push-image. It does not deploy
+# the API, RabbitMQ, SonarQube, or production.
+#
+# The reverse proxy and API must already be running. This play stops and
+# replaces qatu-client (Recreate), then fails unless /healthz and /config.js
+# pass their checks.
+#
+#   CLIENT_IMAGE=ghcr.io/jalau-capstones/qatu-client:DEV-3.2.0 \
+#   CLIENT_IMAGE_VERSION=DEV-3.2.0 \
+#   bash -c '. ./scripts/load-env.sh && ansible-playbook \
+#     -i inventories/dev/hosts.yml playbooks/deploy-dev-client.yml \
+#     --vault-password-file ~/.vault-pass-qatu'
+
+- name: Recreate the Development client
+  hosts: qatu_servers
+  gather_facts: false
+  become: true
+  vars:
+    client_recreate: always
+  pre_tasks:
+    - name: Validate bastion configuration
+      ansible.builtin.assert:
+        that:
+          - bastion_user | default('') | length > 0
+          - bastion_host | default('') | length > 0
+        fail_msg: >-
+          BASTION_USER and BASTION_HOST must be set before running the
+          development client deploy.
+
+    - name: Require a DEV client image
+      ansible.builtin.assert:
+        that:
+          - client_image_version is match("DEV-[0-9]+\\.[0-9]+\\.[0-9]+$")
+          - client_image.split(':')[-1] == client_image_version
+        fail_msg: >-
+          Development recreate accepts only an image tagged DEV-X.Y.Z, for
+          example ghcr.io/jalau-capstones/qatu-client:DEV-3.2.0.
+          latest, vX.Y.Z, and LTS-X.Y.Z are refused.
+
+    - name: Validate development client port
+      ansible.builtin.assert:
+        that:
+          - client_internal_port is defined
+          - client_internal_port | string | int > 0
+          - client_internal_port | string | int < 65536
+        fail_msg: >-
+          CLIENT_INTERNAL_PORT must be a valid container port number.
+          The development container port defaults to 8080.
+
+    - name: Gather host facts
+      ansible.builtin.setup:
+  roles:
+    - role: qatu-client
+      tags: [qatu-client]

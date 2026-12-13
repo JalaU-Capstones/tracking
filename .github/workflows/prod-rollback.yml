@@ -1,0 +1,82 @@
+---
+name: Production Rollback
+
+# Protected manual rollback. There is no automatic trigger.
+'on':
+  workflow_dispatch:
+    inputs:
+      confirm_rollback:
+        description: 'Type ROLLBACK to confirm the production rollback'
+        required: true
+        type: string
+      operator:
+        description: 'Operator name or handle for the audit log'
+        required: true
+        type: string
+      reason:
+        description: 'Incident or change reason for the audit log'
+        required: true
+        type: string
+      target_lts_version:
+        description: 'Optional LTS-X.Y.Z target; empty uses previous-release.json'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-rollback
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: Rollback Production API
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate rollback confirmation and operator inputs
+        env:
+          CONFIRM_ROLLBACK: ${{ inputs.confirm_rollback }}
+          OPERATOR: ${{ inputs.operator }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          if [ "$CONFIRM_ROLLBACK" != "ROLLBACK" ]; then
+            echo "::error::confirm_rollback must equal ROLLBACK"
+            exit 1
+          fi
+          if [ -z "$OPERATOR" ] || [ -z "$REASON" ]; then
+            echo "::error::operator and reason are required"
+            exit 1
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Ansible
+        run: python3 -m pip install --user 'ansible>=9,<11'
+
+      - name: Run protected production rollback
+        env:
+          ROLLBACK_CONFIRM: ${{ inputs.confirm_rollback }}
+          ROLLBACK_OPERATOR: ${{ inputs.operator }}
+          ROLLBACK_REASON: ${{ inputs.reason }}
+          TARGET_LTS_VERSION: ${{ inputs.target_lts_version }}
+          PROD_TARGET_HOST_IP: ${{ vars.PROD_TARGET_HOST_IP }}
+          PROD_TARGET_SSH_USER: ${{ vars.PROD_TARGET_SSH_USER }}
+          PROD_BASTION_HOST: ${{ vars.PROD_BASTION_HOST }}
+          PROD_BASTION_USER: ${{ vars.PROD_BASTION_USER }}
+          PROD_PUBLIC_HOSTNAME: ${{ vars.PROD_PUBLIC_HOSTNAME }}
+          PROD_VAULT_PASSWORD: ${{ secrets.PROD_VAULT_PASSWORD }}
+          PROD_VAULT_YML: ${{ secrets.PROD_VAULT_YML }}
+          PROD_TARGET_SSH_KEY: ${{ secrets.PROD_TARGET_SSH_KEY }}
+          PROD_BASTION_SSH_KEY: ${{ secrets.PROD_BASTION_SSH_KEY }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          sh scripts/prod-rollback.sh

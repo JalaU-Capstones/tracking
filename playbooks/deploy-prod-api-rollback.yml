@@ -1,12 +1,21 @@
 ---
 # Roll back the production API by switching LB traffic to the retained prior slot.
 # The previous slot and image metadata are verified before qatu-lb is reloaded.
+#
+# Protected manual rollback. Set ROLLBACK_AUTHORIZED=true, ROLLBACK_OPERATOR,
+# and ROLLBACK_REASON. Optionally pin TARGET_LTS_VERSION=LTS-X.Y.Z; otherwise
+# the retained previous-release.json is used. Every successful rollback is
+# appended to /opt/qatu/api/blue-green-state/rollback-audit.log.
 - name: Roll back the production API
   hosts: qatu_servers
   gather_facts: false
   become: true
   vars:
     qatu_api_rollback: true
+    rollback_authorized: "{{ lookup('env', 'ROLLBACK_AUTHORIZED') | default('false', true) }}"
+    rollback_operator: "{{ lookup('env', 'ROLLBACK_OPERATOR') | default('', true) }}"
+    rollback_reason: "{{ lookup('env', 'ROLLBACK_REASON') | default('', true) }}"
+    target_lts_version: "{{ lookup('env', 'TARGET_LTS_VERSION') | default('', true) }}"
   pre_tasks:
     - name: Validate rollback bastion configuration
       ansible.builtin.assert:
@@ -14,6 +23,27 @@
           - bastion_user | default('') | length > 0
           - bastion_host | default('') | length > 0
         fail_msg: "BASTION_USER and BASTION_HOST must be set before rollback."
+
+    - name: Require protected rollback authorization
+      ansible.builtin.assert:
+        that:
+          - rollback_authorized | default(false) | bool
+          - rollback_operator | default('') | length > 0
+          - rollback_reason | default('') | length > 0
+        fail_msg: >-
+          Manual rollback requires ROLLBACK_AUTHORIZED=true,
+          ROLLBACK_OPERATOR, and ROLLBACK_REASON.
+        quiet: true
+
+    - name: Validate optional rollback target LTS version
+      ansible.builtin.assert:
+        that:
+          - target_lts_version is match("LTS-[0-9]+\\.[0-9]+\\.[0-9]+$")
+        fail_msg: >-
+          TARGET_LTS_VERSION must be LTS-X.Y.Z. DEV-X.Y.Z, vX.Y.Z,
+          latest, and untagged values are refused.
+        quiet: true
+      when: target_lts_version | length > 0
 
     - name: Gather host facts
       ansible.builtin.setup:

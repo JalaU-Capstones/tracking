@@ -99,6 +99,37 @@ The directory is `/opt/qatu/api/blue-green-state`:
 | `previous-slot` | Prior known-good slot, normally `blue` |
 | `previous-release.json` | Previous exact image used for rollback |
 | `candidate-release.json` | Candidate metadata from the validated staging run |
+| `rollback-audit.log` | Append-only JSON Lines audit of automated and manual rollbacks |
+
+## Post-deploy smoke suite
+
+`scripts/prod-smoke-test.sh` is read-only and runs from
+`playbooks/deploy-prod-api.yml` after the final LB switch. It checks:
+
+- API: `/health` 200, `/v1/products?page=1&limit=1` 200, `/v1/categories`
+  200, and unauthenticated `/v1/cart` 401.
+- Frontend: `/` 200 and `/healthz` 200.
+- `/config.js`: 200, `Cache-Control` contains `no-store`, `window.APP_CONFIG`
+  is valid JSON with `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and
+  `VITE_SUPABASE_ANON_KEY`, and the body contains no `SERVICE_ROLE`,
+  `JWT_SECRET`, `DATABASE_URL`, or `CHANGEME`.
+- `RUN_SEEDS=false` in the active API container (and optionally in
+  `ENV_FILE_PATH` or over SSH).
+
+Retries and timeouts are configurable with `SMOKE_RETRIES`,
+`SMOKE_RETRY_DELAY`, and `SMOKE_TIMEOUT`.
+
+## Decision points: automatic vs. manual rollback
+
+| Situation | Action |
+| --- | --- |
+| Smoke suite or `RUN_SEEDS` guard fails in `deploy-prod-api.yml` | Automatic rollback to the retained prior LTS release |
+| `previous-slot` or `previous-release.json` missing/invalid | Playbook fails without switching; investigate and use protected manual rollback or redeploy a known-good LTS |
+| Smoke passes but a functional regression is confirmed | Protected manual rollback |
+| Database migration is incompatible with the prior image | Escalate to the database owner; do not improvise a data rollback |
+
+Automatic rollback only runs inside the deploy playbook, only with complete
+retained state, and always ends the job with a failure.
 
 ## Verification
 
@@ -125,17 +156,50 @@ window. Port 5000 must remain mapped to `qatu-api-blue`.
 
 ## Rollback
 
+### Automatic rollback on failed smoke validation
+
+If the smoke suite or the `RUN_SEEDS=false` guard fails, the `rescue:` block
+in `playbooks/deploy-prod-api.yml` verifies `previous-slot` and
+`previous-release.json`, restores the previous LTS image with
+`qatu_api_rollback: true`, switches `qatu-lb` back, verifies `/health`, writes
+`trigger=automated-smoke-failure` to `rollback-audit.log`, and fails the job.
+
+### Protected manual rollback (CLI)
+
 ```bash
+export ROLLBACK_AUTHORIZED=true
+export ROLLBACK_OPERATOR='jdoe'
+export ROLLBACK_REASON='incident INC-123: elevated 5xx after release'
+# optional explicit target; empty uses previous-release.json
+export TARGET_LTS_VERSION='LTS-3.4.0'
+
 bash -c 'source scripts/load-env.sh && ansible-playbook \
   -i inventories/prod/hosts.yml playbooks/deploy-prod-api-rollback.yml \
   --vault-password-file ~/.vault-pass-qatu'
 ```
 
-Rollback reads `previous-release.json`, stages that exact previous image on
-Green port `5001:3000`, switches LB to Green after validation, recreates Blue
-on `5000:3000` with the previous image, switches LB back to Blue, and removes
-Green. Database migrations are not reversed automatically; only application
-image rollback is guaranteed.
+`TARGET_LTS_VERSION` must match `^LTS-[0-9]+\.[0-9]+\.[0-9]+$`; `DEV-*`,
+`v*`, and `latest` are refused.
+
+### Protected manual rollback (CI)
+
+GitLab: run the manual `rollback-prod` job on `main` with
+`ROLLBACK_CONFIRM=ROLLBACK`, `ROLLBACK_OPERATOR`, and `ROLLBACK_REASON`.
+
+GitHub: run the `Production Rollback` workflow with `confirm_rollback=ROLLBACK`,
+`operator`, `reason`, and optional `target_lts_version`.
+
+Both CI paths call `scripts/prod-rollback.sh`, which executes the same playbook
+and audit logic as the CLI path.
+
+Rollback reads `previous-release.json` (or the explicit target), stages that
+exact previous image on Green port `5001:3000`, switches LB to Green after
+validation, recreates Blue on `5000:3000` with the previous image, switches LB
+back to Blue, and removes Green. Every successful manual rollback appends a
+`trigger=manual-protected` entry with `operator`, `reason`, `from_version`,
+`to_version`, and `slot` to `/opt/qatu/api/blue-green-state/rollback-audit.log`.
+Database migrations are not reversed automatically; only application image
+rollback is guaranteed.
 
 ## Failure recovery matrix
 
