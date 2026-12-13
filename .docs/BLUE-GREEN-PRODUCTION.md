@@ -225,3 +225,19 @@ docker exec qatu-api-blue wget -q -O /dev/null http://127.0.0.1:3000/health
 docker exec qatu-api-green wget -q -O /dev/null http://127.0.0.1:3000/health
 docker exec qatu-lb wget -q -O /dev/null http://127.0.0.1:80/health
 ```
+
+## Production client slots
+
+The client does not publish a host port. `qatu-lb` proxies `location /` to one of two containers on the Docker network:
+
+- `qatu-client-blue` and `qatu-client-green` both expose port `8080`.
+- The inactive slot pulls `LTS-X.Y.Z` and must answer `/healthz` and `/config.js` (`Cache-Control: no-store`, public `window.APP_CONFIG` only) before Nginx is reloaded.
+- A failed check stops the play before `nginx -s reload`. The live slot keeps the traffic.
+- After a successful reload the previous container stays up. State is stored in `/opt/qatu/client/blue-green-state/` (`active-slot`, `previous-slot`, `active-release.json`, `previous-release.json`).
+- `playbooks/deploy-prod-client.yml` does the switch. `playbooks/deploy-prod-client-rollback.yml` starts the retained image on the previous slot and points `qatu-lb` back at it.
+- Until the first successful switch, `qatu-lb` keeps using the single `qatu-client` container. API deploys do not change the client upstream.
+
+```bash
+docker exec qatu-client-blue wget -q -O /dev/null http://127.0.0.1:8080/healthz
+docker exec qatu-client-green wget -S -O /dev/null http://127.0.0.1:8080/config.js
+```

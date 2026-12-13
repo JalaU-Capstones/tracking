@@ -59,7 +59,7 @@ http {
         }
 
         location / {
-            set $client_upstream "http://{{ client_container_name }}:{{ client_internal_port }}";
+            set $client_upstream "http://{{ qatu_client_active_container_name | default(client_container_name) }}:{{ client_internal_port }}";
             proxy_pass $client_upstream$request_uri;
             proxy_http_version 1.1;
             proxy_set_header Host $host;

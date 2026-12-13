@@ -54,6 +54,8 @@ validate:
     - ansible-playbook playbooks/deploy-dev-client.yml -i inventories/dev/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-prod-api.yml -i inventories/prod/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-prod-api-rollback.yml -i inventories/prod/hosts.yml --syntax-check
+    - ansible-playbook playbooks/deploy-prod-client.yml -i inventories/prod/hosts.yml --syntax-check
+    - ansible-playbook playbooks/deploy-prod-client-rollback.yml -i inventories/prod/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-sonarqube.yml -i inventories/dev/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy.yml -i inventories/prod/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-sonarqube.yml -i inventories/prod/hosts.yml --syntax-check

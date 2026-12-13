@@ -49,6 +49,7 @@
     owner: root
     group: "{{ qatu_group }}"
     mode: "0750"
+  when: not (qatu_client_blue_green_enabled | default(false) | bool)
   tags: [qatu-client, dirs]
 
 - name: Render qatu-client compose file
@@ -58,6 +59,7 @@
     owner: root
     group: "{{ qatu_group }}"
     mode: "0640"
+  when: not (qatu_client_blue_green_enabled | default(false) | bool)
   tags: [qatu-client, config]
 
 - name: Pull qatu-client image
@@ -65,6 +67,7 @@
     name: "{{ client_image }}"
     source: pull
     state: present
+  when: not (qatu_client_blue_green_enabled | default(false) | bool)
   tags: [qatu-client, image]
 
 - name: Start qatu-client compose stack
@@ -73,6 +76,7 @@
     state: present
     pull: never
     recreate: "{{ client_recreate }}"
+  when: not (qatu_client_blue_green_enabled | default(false) | bool)
   tags: [qatu-client, compose]
 
 - name: Wait for qatu-client health endpoint
@@ -91,6 +95,7 @@
   retries: "{{ client_health_retries }}"
   delay: "{{ client_health_delay }}"
   until: client_healthz.rc == 0
+  when: not (qatu_client_blue_green_enabled | default(false) | bool)
   tags: [qatu-client, wait]
 
 - name: Read qatu-client runtime config and response headers
@@ -115,6 +120,7 @@
   retries: "{{ client_health_retries }}"
   delay: "{{ client_health_delay }}"
   until: client_config_probe.rc == 0
+  when: not (qatu_client_blue_green_enabled | default(false) | bool)
   tags: [qatu-client, wait]
 
 - name: Assert qatu-client runtime config is safe and uncached
@@ -132,4 +138,10 @@
       define window.APP_CONFIG with the three public VITE_* values, and must
       never contain backend secrets.
     quiet: true
+  when: not (qatu_client_blue_green_enabled | default(false) | bool)
   tags: [qatu-client, wait]
+
+- name: Deploy the inactive client slot and switch traffic after validation
+  ansible.builtin.include_tasks: blue-green.yml
+  when: qatu_client_blue_green_enabled | default(false) | bool
+  tags: [qatu-client, blue-green]

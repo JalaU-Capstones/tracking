@@ -6,7 +6,7 @@
 services:
   client:
     image: {{ client_image }}
-    container_name: {{ client_container_name }}
+    container_name: {{ client_slot_container_name | default(client_container_name) }}
     restart: unless-stopped
     environment:
       DEPLOY_MODE: production

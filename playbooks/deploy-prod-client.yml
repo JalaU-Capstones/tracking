@@ -1,0 +1,39 @@
+---
+# Deploy only the Production client and switch qatu-lb after validation.
+# The inactive slot is checked for /healthz and /config.js first. If either
+# check fails, this play stops before nginx reload and the live slot stays.
+#
+#   CLIENT_IMAGE=ghcr.io/jalau-capstones/qatu-client:LTS-3.2.0 \
+#   CLIENT_IMAGE_VERSION=LTS-3.2.0 \
+#   bash -c '. ./scripts/load-env.sh && ansible-playbook \
+#     -i inventories/prod/hosts.yml playbooks/deploy-prod-client.yml \
+#     --vault-password-file ~/.vault-pass-qatu'
+
+- name: Deploy the Production client
+  hosts: qatu_servers
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Validate bastion configuration
+      ansible.builtin.assert:
+        that:
+          - bastion_user | default('') | length > 0
+          - bastion_host | default('') | length > 0
+        fail_msg: >-
+          BASTION_USER and BASTION_HOST must be set before the production
+          client deploy.
+
+    - name: Require an LTS client image
+      ansible.builtin.assert:
+        that:
+          - client_image_version is match("LTS-[0-9]+\\.[0-9]+\\.[0-9]+$")
+          - client_image.split(':')[-1] == client_image_version
+        fail_msg: >-
+          Production client deploy accepts only an image tagged LTS-X.Y.Z.
+          latest, DEV-X.Y.Z, and vX.Y.Z are refused.
+
+    - name: Gather host facts
+      ansible.builtin.setup:
+  roles:
+    - role: qatu-client
+      tags: [qatu-client]
