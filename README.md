@@ -266,6 +266,11 @@ is assigned, a GitLab project maintainer must enable or register one in
 the project's CI/CD runner settings. The project currently has shared
 runners enabled, including online Linux runners.
 
+Commit messages are validated by `scripts/check-commit-msg.sh`, which rejects
+any `Co-authored-by:` trailer. Enable the hook once per clone with
+`git config core.hooksPath .githooks`; both CI platforms run the same script,
+so `git commit --no-verify` does not bypass enforcement. See ADR-037.
+
 ---
 
 ## Bastion access and operator workstation setup
