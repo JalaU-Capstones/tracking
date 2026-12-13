@@ -6,8 +6,8 @@ profile: production
 
 exclude_paths:
   - .cache/
-  - screenshots/
-  - inventory/
+  - .ansible/
+  - collections/
 
 # ADR-029 and ticket 12 use hyphenated role names
 # (reverse-proxy, qatu-rabbitmq, qatu-api, qatu-client). The

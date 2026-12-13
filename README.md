@@ -55,6 +55,42 @@ Create the operator environment file once. Load it in a command subshell
 when running Ansible so its values are scoped to that command:
 
 ```bash
+
+## Environment and port topology
+
+Switch `.env` explicitly before each deployment:
+
+```bash
+cp ../dev.env .env
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
+
+cp ../prod.env .env
+bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/hosts.yml playbooks/deploy.yml --vault-password-file ~/.vault-pass-qatu'
+```
+
+Development topology:
+
+| Service | Host mapping | Network placement |
+| --- | --- | --- |
+| `qatu-sonarqube` | `0.0.0.0:9000->9000/tcp` | `qatu-edge`, `qatu-sonarqube-net` |
+| `qatu-sonarqube-db` | Internal `5432/tcp` only | `qatu-sonarqube-net` |
+| `qatu-client` | Expose `8080`, no host port | `qatu-edge`, `qatu-net` |
+| `qatu-api` | `0.0.0.0:5000->3000/tcp` | `qatu-net`, `qatu-backend` |
+| `qatu-rabbitmq` | Expose `5672,15672`, no host port | `qatu-backend` |
+| `qatu-lb` | `0.0.0.0:80->80/tcp` | `qatu-edge`, `qatu-net` |
+
+Production topology:
+
+| Service | Host mapping | Network placement |
+| --- | --- | --- |
+| `qatu-client` | Expose `8080`, no host port | `qatu-edge`, `qatu-net` |
+| `qatu-api-blue` | `0.0.0.0:5000->3000/tcp` canonical slot | `qatu-net`, `qatu-backend` |
+| `qatu-api-green` | `0.0.0.0:5001->3000/tcp` temporary staging | `qatu-net`, `qatu-backend` |
+| `qatu-rabbitmq` | Expose `5672,15672`, no host port | `qatu-backend` |
+| `qatu-lb` | `0.0.0.0:80->80/tcp` | `qatu-edge`, `qatu-net` |
+
+Production SonarQube is prohibited. No SonarQube container, volume, or network
+may exist on `qatu-prod`.bash
 cp .env.example .env
 # Edit .env and set the target, bastion, domain, and image values.
 ```
@@ -114,6 +150,11 @@ bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/prod/host
 Production API deployments use Blue/Green slots:
 
 - `qatu-api-blue` and `qatu-api-green` are two explicit Docker containers.
+- `qatu-api-blue` permanently owns host port `5000:3000`; `qatu-api-green`
+  temporarily stages on `5001:3000`.
+- The release is validated on Green, LB is switched to Green, old Blue is
+  recreated on port 5000 with the exact validated image, LB switches back to
+  Blue, and Green is removed.
 - The active slot is retained in `{{ qatu_base_dir }}/api/blue-green-state/active-slot`.
 - The prior slot and release are retained in `previous-slot`, `previous-release.json`, and `active-release.json`.
 - The candidate is deployed without changing `qatu-lb`, then container state and `/health` are retried.
@@ -989,8 +1030,6 @@ bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts
 │   └── postgres-sonarqube.yml   # Lab W4
 ├── roles/                             # 7 roles (see Deploy)
 ├── scripts/                           # operator helpers (empty for now)
-├── inventory/                         # Lab W4 (frozen)
-├── screenshots/                       # Lab W4 evidence
 └── .docs/                             # (future)
 ```
 

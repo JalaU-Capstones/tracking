@@ -4,8 +4,15 @@
 # runs for real and only checks that the lab contract is intact.
 
 - name: Mock run of the configuration-management playbook
-  hosts: local
+  hosts: localhost
+  connection: local
   gather_facts: false
+  vars:
+    postgres_container: postgres-sonarqube
+    postgres_db: sonar
+    postgres_user: sonar
+    postgres_password: ci-mock
+    sonarqube_image: sonarqube:10.7-community
   tasks:
     - name: Build the JDBC URL the real playbook will use
       ansible.builtin.set_fact:

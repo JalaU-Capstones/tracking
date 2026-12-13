@@ -79,10 +79,10 @@ jobs:
         run: |
           ansible-playbook playbooks/postgres-sonarqube.yml --syntax-check
           ansible-playbook playbooks/install-docker.yml --syntax-check
-          ansible-playbook playbooks/ci-mock.yml --syntax-check
-          ansible-playbook playbooks/ci-mock.yml --check
+          ansible-playbook -i localhost, playbooks/ci-mock.yml --syntax-check
+          ansible-playbook -i localhost, playbooks/ci-mock.yml --check
           ansible-playbook playbooks/install-docker.yml --check \
-            -i inventory/ubuntu-check.ini \
+            -i inventories/dev/hosts.yml \
             -e docker_install_enabled=false
 
       - name: Validate role-based deployment playbooks
@@ -124,4 +124,4 @@ jobs:
 
       - name: Run CI mock playbook
         run: |
-          ansible-playbook playbooks/ci-mock.yml
+          ansible-playbook -i localhost, playbooks/ci-mock.yml

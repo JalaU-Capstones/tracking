@@ -41,13 +41,13 @@ validate:
     - ansible-galaxy collection install -r requirements.yml -p collections
     - ansible-playbook playbooks/postgres-sonarqube.yml --syntax-check
     - ansible-playbook playbooks/install-docker.yml --syntax-check
-    - ansible-playbook playbooks/ci-mock.yml --syntax-check
+    - ansible-playbook -i localhost, playbooks/ci-mock.yml --syntax-check
     - ansible-playbook playbooks/deploy.yml --syntax-check
     - ansible-playbook playbooks/deploy-sonarqube.yml --syntax-check
-    - ansible-playbook playbooks/ci-mock.yml --check
+    - ansible-playbook -i localhost, playbooks/ci-mock.yml --check
     - >
       ansible-playbook playbooks/install-docker.yml --check
-      -i inventory/ubuntu-check.ini -e docker_install_enabled=false
+      -i inventories/dev/hosts.yml -e docker_install_enabled=false
     - ansible-playbook playbooks/deploy.yml -i inventories/dev/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-dev-api.yml -i inventories/dev/hosts.yml --syntax-check
     - ansible-playbook playbooks/deploy-prod-api.yml -i inventories/prod/hosts.yml --syntax-check
@@ -67,4 +67,4 @@ run-mock:
   script:
     - pip install --no-cache-dir 'ansible>=9,<11'
     - ansible-galaxy collection install -r requirements.yml -p collections
-    - ansible-playbook playbooks/ci-mock.yml
+    - ansible-playbook -i localhost, playbooks/ci-mock.yml

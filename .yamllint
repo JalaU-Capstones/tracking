@@ -7,11 +7,11 @@
 extends: default
 
 ignore: |
-  inventory/
+  \.ansible/
+  collections/
   playbooks/ci-mock.yml
   playbooks/install-docker.yml
   playbooks/postgres-sonarqube.yml
-  screenshots/
   inventories/*/group_vars/all/vault.yml
 
 rules:

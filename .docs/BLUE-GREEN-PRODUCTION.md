@@ -1,118 +1,127 @@
 ---
-# Production API Blue/Green Deployment
+# Production API Green-to-Blue Deployment
 
-## Architecture
+## Architecture and port ownership
 
-The production API is isolated in Blue and Green Docker containers:
+Production is anchored by the external L4 gateway/DNS route:
 
-- Blue container: `qatu-api-blue`, candidate host port `5001`
-- Green container: `qatu-api-green`, candidate host port `5002`
-- API container port: `3000`
-- Reverse proxy: `qatu-lb`
-- Networks:
-  - `qatu-edge`: public/LB traffic between `qatu-lb` and application containers
-  - `qatu-net`: API/client cross-service traffic
-  - `qatu-backend`: API to RabbitMQ dependencies
-- RabbitMQ: `qatu-rabbitmq`
-- Client: `qatu-client`
+- `qatu-api-blue` is the canonical production API container.
+- `qatu-api-blue` always owns host port `5000` and publishes `5000:3000`.
+- `qatu-api-green` is the temporary staging/cutover candidate on `5001:3000`.
+- `qatu-lb` publishes `80:80` and routes `/v1/` to the active API container.
+- `qatu-api-blue` and `qatu-api-green` attach to `qatu-net` and `qatu-backend`.
+- RabbitMQ is internal-only on `qatu-backend`.
+- SonarQube is disabled and must not exist in production.
 
-Only the LB, API, and API state change during an API-only production release.
-The targeted `deploy-prod-api.yml` play does not recreate the client or
-RabbitMQ. Full `deploy.yml` remains the complete-stack operation and may
-restart every role. Development intentionally uses recreate mode:
-`qatu_api_blue_green_enabled` is false and `api_container_name` remains
-`qatu-api`; the reverse proxy routes that container without reading any
-Blue/Green state files.
+Blue is permanent on port `5000` because the public `api.<hostname>` gateway is
+configured to route to VM port `5000`. Green is not an alternate public port;
+it is a validated staging slot that lets the operator switch the LB once before
+Blue is recreated and switch it back after Blue is healthy.
 
-## State and naming
+## Five-stage transition
 
-The default state directory is `/opt/qatu/api/blue-green-state` and is
-configured by `qatu_api_state_dir`:
+```mermaid
+sequenceDiagram
+    actor Operator
+    participant Green as qatu-api-green:5001
+    participant LB as qatu-lb:80
+    participant Blue as qatu-api-blue:5000
+    participant State as Blue/Green state
 
-- `active-slot`: currently routed slot (`blue` or `green`)
-- `previous-slot`: most recent known-good slot for rollback
-- `active-release.json`: image, version, container, slot, and deployment SHA
-  for the currently routed release
-- `previous-release.json`: retained metadata for rollback
-- `candidate-release.json`: metadata written after the candidate is ready
-- `DEPLOYMENT_SHA`: audit SHA written or exported by candidate metadata
-
-Release metadata uses exact image pins such as
-`ghcr.io/jalau-capstones/qatu-api:LTS-3.3.0`. `api_image_version` must match
-`LTS-X.Y.Z`, and the image tag must match the version. Digests are accepted
-only as `repo:LTS-X.Y.Z@sha256:<64 hex>` and the tag is still required to
-match the version. `latest`, `DEV-X.Y.Z`, `vX.Y.Z`, untagged references, and
-mismatched tags are refused.
-
-State files must be durable across containers and play runs. Back up the
-directory together with application configuration and vault secrets.
-
-## Complete deployment lifecycle
-
-Run the API-only production play:
-
-```bash
-bash -c 'source scripts/load-env.sh && ansible-playbook \
-  -i inventories/prod/hosts.yml playbooks/deploy.yml \
-  --vault-password-file ~/.vault-pass-qatu'
+    Operator->>Green: Pull LTS-X.Y.Z and start Green
+    Green->>Green: Verify running, healthy, and /health
+    Operator->>Green: Seed roles and categories if enabled
+    Operator->>LB: nginx -t, reload upstream to Green
+    LB->>Green: /health and /v1 traffic
+    Operator->>Blue: Stop old Blue and free port 5000
+    Operator->>Blue: Start exact LTS-X.Y.Z image on 5000:3000
+    Blue->>Blue: Verify running, healthy, and /health
+    Operator->>LB: nginx -t, reload upstream to Blue
+    LB->>Blue: Final /health and /v1 traffic
+    Operator->>Green: Remove temporary Green container
+    Operator->>State: Atomically record blue and release metadata
 ```
 
-1. **Preflight and pin validation:** CI validates the image and version.
-   The play also refuses a missing/malformed LTS pin, a mismatched tag/version,
-   an invalid digest, and an image without an explicit tag.
-2. **Read retained state:** `active-slot` selects the currently routed slot.
-   An absent or malformed slot defaults safely to `none`; first deployment
-   therefore targets `blue`.
-3. **Select the inactive candidate:** Blue becomes Green's candidate; Green
-   becomes Blue's candidate. The active container continues to serve traffic.
-4. **Render and start candidate:** the candidate compose directory and
-   runtime environment are rendered, the exact pinned image is pulled, and
-   `qatu-api-blue` or `qatu-api-green` is recreated.
-5. **Candidate readiness gate:** Docker must report `running healthy`, then
-   Ansible executes `/health` inside the candidate container. Retries and
-   delays come from `qatu_api_health_retries` and `qatu_api_health_delay`.
-6. **Reference data seeding:** only when `seed_reference_data` is true,
-   roles and categories seeds run in the candidate. The process deliberately
-   does not seed administrators, sample products, or seeded profiles.
-7. **Candidate metadata:** `candidate-release.json` records slot, container,
-   exact image, LTS version, and deployment SHA. No LB routing or active state
-   is changed yet.
-8. **LB switch preparation:** the reverse-proxy role renders the Nginx config
-   for the candidate container, validates it with `nginx -t`, and reloads
-   `qatu-lb`.
-9. **Commit state only after a successful switch:** Ansible writes
-   `previous-slot`, `previous-release.json`, `active-slot`, and
-   `active-release.json`. `candidate-release.json` is copied to
-   `active-release.json` only after the candidate check and LB reload succeed.
+## Stage details
 
-## Failure and no-switch guarantees
+1. **Stage Green :5001**
+   - Pull the exact target `LTS-X.Y.Z` image.
+   - Start `qatu-api-green` with host port `5001:3000`.
+   - Keep Blue on `5000:3000` and leave existing traffic on Blue.
+2. **Health and seed gate**
+   - Require Docker state `running healthy`.
+   - Execute `GET http://127.0.0.1:3000/health` inside Green.
+   - When enabled, execute `20261010000023-seed-roles.js` and
+     `20261010000024-seed-categories.js`.
+3. **LB cutover to Green**
+   - Set the Nginx upstream to `qatu-api-green:3000`.
+   - Run `nginx -t`, reload `qatu-lb`, and verify LB `/health`.
+4. **Recreate Blue :5000**
+   - Stop and remove old `qatu-api-blue` to free port `5000`.
+   - Start the exact validated image as `qatu-api-blue` on `5000:3000`.
+   - Require `running healthy` and an in-container `/health` success.
+5. **LB cutover to Blue and state commit**
+   - Set the Nginx upstream to `qatu-api-blue:3000`.
+   - Run `nginx -t`, reload LB, and verify Blue by host and LB health.
+   - Remove Green staging container and atomically set `active-slot=blue`,
+     `active-release.json`, `previous-slot`, and `previous-release.json`.
 
-Candidate pull, container startup, health, readiness, or seeding failure exits
-before the LB switch. The previous state files and routing remain unchanged.
-An Nginx test or reload failure also leaves the previously active container
-routing traffic. State is committed only after LB reload succeeds. A failed
-deployment may leave an inactive candidate container stopped or unhealthy;
-inspect it, repair configuration, and rerun instead of manually changing
-`active-slot` unless an operator has verified the candidate.
+The cold-start case deploys Blue directly on `5000:3000` when no active slot
+exists, then sets the final active slot to Blue. Both cold start and upgrade
+must end with Blue listening on port `5000`.
 
-## Verify
+## Dynamic LTS image resolution
+
+Manual Ansible runs query GHCR
+`https://ghcr.io/v2/jalau-capstones/qatu-api/tags/list?n=1000`, select all
+`^LTS-[0-9]+\.[0-9]+\.[0-9]+$` tags, and sort them with semantic version
+ordering. The highest tag becomes
+`ghcr.io/jalau-capstones/qatu-api:LTS-X.Y.Z`.
+
+An explicit `API_IMAGE` or `API_IMAGE_VERSION` in the environment overrides
+resolution. Both must match one approved `LTS-X.Y.Z` tag. `latest`,
+`DEV-X.Y.Z`, `vX.Y.Z`, missing tags, and mismatched image/version pairs fail
+preflight.
+
+GitHub Actions and GitLab CD accept unset `PROD_API_IMAGE` and
+`PROD_API_IMAGE_VERSION`. `api/scripts/deploy-prod-api.sh` resolves the latest
+GHCR LTS tag after the upstream `promote` job, writes that exact image into
+the cloned tracking `.env`, and runs `deploy-prod-api.yml`.
+
+## Retained state
+
+The directory is `/opt/qatu/api/blue-green-state`:
+
+| File | Meaning |
+| --- | --- |
+| `active-slot` | Always `blue` after a completed production transition |
+| `active-release.json` | Exact image, `LTS-X.Y.Z`, slot, container, and SHA |
+| `previous-slot` | Prior known-good slot, normally `blue` |
+| `previous-release.json` | Previous exact image used for rollback |
+| `candidate-release.json` | Candidate metadata from the validated staging run |
+
+## Verification
 
 ```bash
-docker ps --format '{{.Names}}\t{{.Status}}'
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+docker inspect qatu-api-blue --format '{{.State.Status}} {{.State.Health.Status}}'
+docker inspect qatu-api-green --format '{{.State.Status}} {{.State.Health.Status}}'
+curl -fsS http://127.0.0.1:5000/health
+curl -fsS http://127.0.0.1:80/health
+curl -fsS https://api.example/health
+docker exec qatu-lb nginx -t
+docker exec qatu-lb nginx -T | sed -n '/location \/v1\//,+12p'
 cat /opt/qatu/api/blue-green-state/active-slot
 cat /opt/qatu/api/blue-green-state/active-release.json
-docker exec qatu-lb wget -q -O /dev/null http://127.0.0.1/health
-docker exec qatu-lb wget -q -O /dev/null http://127.0.0.1/v1/categories
+cat /opt/qatu/api/blue-green-state/previous-slot
+cat /opt/qatu/api/blue-green-state/previous-release.json
+docker network inspect qatu-net
+docker network inspect qatu-backend
+docker network inspect qatu-edge
 ```
 
-Direct candidate validation from the operator host:
-
-```bash
-docker exec qatu-api-blue wget -q -O /dev/null \
-  http://127.0.0.1:3000/health
-docker exec qatu-api-green wget -q -O /dev/null \
-  http://127.0.0.1:3000/health
-```
+Port 5001 must be absent after successful promotion except during a staging
+window. Port 5000 must remain mapped to `qatu-api-blue`.
 
 ## Rollback
 
@@ -122,55 +131,33 @@ bash -c 'source scripts/load-env.sh && ansible-playbook \
   --vault-password-file ~/.vault-pass-qatu'
 ```
 
-Rollback selects `previous-slot`, restores `previous-release.json` image fields,
-validates the prior container, then rerenders and reloads `qatu-lb`. Database
-migrations are not automatically reverted; release migrations must be backward
-compatible or require a separately approved data rollback.
+Rollback reads `previous-release.json`, stages that exact previous image on
+Green port `5001:3000`, switches LB to Green after validation, recreates Blue
+on `5000:3000` with the previous image, switches LB back to Blue, and removes
+Green. Database migrations are not reversed automatically; only application
+image rollback is guaranteed.
 
-## Failure behavior
+## Failure recovery matrix
 
-Candidate deployment and validation failures return non-zero before LB state
-changes. The previous active container remains serving. An Nginx test failure
-after candidate validation also prevents a reload and leaves the active slot
-file unchanged unless Ansible reaches the state commit step. In all cases,
-operators must inspect Ansible output and Docker logs before retrying.
+| Failure | Expected effect | Recovery |
+| --- | --- | --- |
+| Candidate pull fails | Blue remains live on 5000; no LB change | Fix registry credentials/tag and rerun |
+| Green health gate fails | Green may remain unhealthy; Blue remains live | Inspect logs, repair image/config, rerun |
+| Reference seed fails | Candidate is not promoted | Correct seed/database state and rerun |
+| LB cutover to Green fails | Existing Blue routing remains preferred | Run `nginx -t`, fix config/network, rerun |
+| Blue recreation fails | LB remains temporarily on Green | Inspect Blue compose/logs, repair, rerun |
+| LB cutover back to Blue fails | Green may remain active; port 5000 Blue may exist | Manually/automatically reroute to validated Blue, remove Green |
+| State write fails | Container and LB may be healthy but state incomplete | Inspect state files, rerun or restore known-good metadata |
+| Registry tag disappears | Dynamic resolution may select another newest LTS | Pin an explicit approved release after verification |
+| Rollback metadata missing | Rollback aborts before cutover | Restore state backups or deploy a known-good LTS explicitly |
 
-## Troubleshooting
+## Operational commands
 
-| Symptom | Check |
-| --- | --- |
-| Candidate never becomes healthy | `docker logs qatu-api-blue` or `qatu-api-green`; migrations, database, and secrets |
-| `/health` probe fails | Container network/DNS, port 3000, and entrypoint migration startup |
-| LB reload fails | `docker exec qatu-lb nginx -t`; rendered Nginx config and network attachment |
-| LB still routes old release | `active-slot` and `qatu-lb` logs; rerun the deploy after candidate validation |
-| Rollback cannot select prior slot | Verify `previous-slot` and `previous-release.json` exist and are valid |
-
-## Replicating in a new environment
-
-1. Provision the bastion and target, create the `qatu` group/user, and enable
-   Docker and SSH key access.
-2. Copy the inventory pattern from `inventories/prod/`; set target and bastion
-   values, public hostname, image/registry variables, ports, networks, and
-   `qatu_api_state_dir`.
-3. Encrypt environment secrets in `vault.yml` using
-   `vault.yml.example` as the schema. Include database, JWT, Supabase, and
-   RabbitMQ credentials.
-4. Set `qatu_api_blue_green_enabled: true`,
-   `require_lts_image: true`, and `seed_reference_data` to the approved policy.
-   Use `qatu-api-blue`/`qatu-api-green` naming and ports 5001/5002 unless
-   infrastructure explicitly requires a different convention.
-5. Preserve `qatu-edge`, `qatu-net`, `qatu-backend`, `qatu-lb`,
-   `qatu-rabbitmq`, and `qatu-client` names or update all compose and Nginx
-   templates consistently.
-6. Run inventory and playbook syntax checks, `yamllint`, `ansible-lint`,
-   and `ci-mock.yml`. Deploy infrastructure and dependencies first, then
-   the API targeted play.
-7. Verify Docker health, `/health`, state files, Nginx syntax/reload, and
-   public API/client endpoints. Promote only after the active slot has served
-   a successful readiness and traffic check.
-
-For development, set `qatu_api_blue_green_enabled: false` or omit it. Keep
-the recreate API container name `qatu-api`, host port 5000, and do not create
-or require the Blue/Green state directory. For a complete environment rebuild,
-use `playbooks/deploy.yml`; for API-only releases, use
-`deploy-dev-api.yml` or `deploy-prod-api.yml` to avoid recreating the client.
+```bash
+docker logs --tail 200 qatu-api-blue
+docker logs --tail 200 qatu-api-green
+docker logs --tail 200 qatu-lb
+docker exec qatu-api-blue wget -q -O /dev/null http://127.0.0.1:3000/health
+docker exec qatu-api-green wget -q -O /dev/null http://127.0.0.1:3000/health
+docker exec qatu-lb wget -q -O /dev/null http://127.0.0.1:80/health
+```

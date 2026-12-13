@@ -54,6 +54,58 @@
   no_log: true
   tags: [qatu-api, preflight]
 
+- name: Resolve latest production LTS image when API pin is omitted
+  when:
+    - require_lts_image | default(false) | bool
+    - (api_image_version | default('') | trim | length == 0)
+      or (api_image | default('') | trim | length == 0)
+  tags: [qatu-api, preflight]
+  block:
+    - name: Get GHCR registry token
+      ansible.builtin.uri:
+        url: "https://ghcr.io/token?service=ghcr.io&scope=repository:jalau-capstones/qatu-api:pull"
+        return_content: true
+        status_code: 200
+      register: qatu_api_ghcr_token_response
+
+    - name: Query published GHCR tags
+      ansible.builtin.uri:
+        url: "https://ghcr.io/v2/jalau-capstones/qatu-api/tags/list?n=1000"
+        headers:
+          Authorization: "Bearer {{ qatu_api_ghcr_token_response.json.token }}"
+        return_content: true
+        status_code: 200
+      register: qatu_api_ghcr_tags
+
+    - name: Select highest semantic LTS tag
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          set -o pipefail
+          printf '%s\n' {{ qatu_api_ghcr_tags.json.tags | default([]) | join(' ') | quote }} |
+            grep -E '^LTS-[0-9]+\.[0-9]+\.[0-9]+$' |
+            sort -V |
+            tail -n 1
+      args:
+        executable: /bin/bash
+      register: qatu_api_latest_lts_result
+      changed_when: false
+
+    - name: Store resolved highest semantic LTS tag
+      ansible.builtin.set_fact:
+        qatu_api_latest_lts_tag: "{{ qatu_api_latest_lts_result.stdout | trim }}"
+
+    - name: Require a published LTS tag
+      ansible.builtin.assert:
+        that:
+          - qatu_api_latest_lts_tag | length > 0
+        fail_msg: "No published ghcr.io/jalau-capstones/qatu-api:LTS-X.Y.Z tag was found."
+
+    - name: Apply resolved latest LTS image
+      ansible.builtin.set_fact:
+        api_image: "ghcr.io/jalau-capstones/qatu-api:{{ qatu_api_latest_lts_tag }}"
+        api_image_version: "{{ qatu_api_latest_lts_tag }}"
+
 - name: Create qatu-net cross-repo network
   community.docker.docker_network:
     name: "{{ qatu_net_network }}"
@@ -247,22 +299,7 @@
 
     - name: Override candidate for rollback
       ansible.builtin.set_fact:
-        qatu_api_candidate_slot: >-
-          {{
-            (
-              qatu_api_previous_slot_file.content
-              | b64decode
-              | trim
-              | lower
-            )
-            if (
-              qatu_api_rollback_requested
-              and qatu_api_previous_slot_file is not skipped
-              and qatu_api_previous_slot_file.content is defined
-              and not (qatu_api_previous_slot_file.failed | default(false))
-            )
-            else qatu_api_candidate_slot
-          }}
+        qatu_api_candidate_slot: "{{ 'green' if qatu_api_rollback_requested else qatu_api_candidate_slot }}"
 
     - name: Check retained previous release for rollback
       ansible.builtin.stat:
@@ -334,14 +371,14 @@
       ansible.builtin.assert:
         that:
           - qatu_api_candidate_slot in ['blue', 'green']
-          - qatu_api_candidate_slot != qatu_api_active_slot
-        fail_msg: "Rollback requires a retained slot different from the active slot."
+          - qatu_api_active_slot in ['blue', 'green']
+        fail_msg: "Rollback requires a valid active and candidate slot."
       when: qatu_api_rollback_requested
 
     - name: Set slot container and host-port variables
       ansible.builtin.set_fact:
         api_slot_container_name: "qatu-api-{{ qatu_api_candidate_slot }}"
-        api_slot_host_port: "{{ 5001 if qatu_api_candidate_slot == 'blue' else 5002 }}"
+        api_slot_host_port: "{{ 5000 if qatu_api_candidate_slot == 'blue' else 5001 }}"
 
     - name: Ensure candidate compose directory exists
       ansible.builtin.file:
@@ -454,3 +491,155 @@
     - name: Set active container fact for LB
       ansible.builtin.set_fact:
         qatu_api_active_container_name: "qatu-api-{{ qatu_api_candidate_slot }}"
+
+    - name: Switch LB temporarily to the Green staging candidate
+      ansible.builtin.include_role:
+        name: reverse-proxy
+      vars:
+        qatu_api_commit_final_blue: false
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Stop the live Blue container before port 5000 promotion
+      community.docker.docker_container:
+        name: qatu-api-blue
+        state: stopped
+      when: qatu_api_candidate_slot == 'green'
+      failed_when: false
+
+    - name: Remove the live Blue container before port 5000 promotion
+      community.docker.docker_container:
+        name: qatu-api-blue
+        state: absent
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Ensure canonical Blue compose directory exists
+      ansible.builtin.file:
+        path: "{{ qatu_api_config_dir }}-blue"
+        state: directory
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0750"
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Render canonical Blue runtime environment
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ qatu_api_config_dir }}-blue/qatu-api.env"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0600"
+      no_log: true
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Override slot facts for canonical Blue promotion
+      ansible.builtin.set_fact:
+        api_slot_container_name: qatu-api-blue
+        api_slot_host_port: 5000
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Render the canonical Blue compose directory
+      ansible.builtin.template:
+        src: docker-compose.yml.j2
+        dest: "{{ qatu_api_config_dir }}-blue/docker-compose.yml"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+      vars:
+        qatu_api_env_file: "{{ qatu_api_config_dir }}-blue/qatu-api.env"
+        api_slot_container_name: qatu-api-blue
+        api_slot_host_port: 5000
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Start promoted Blue on host port 5000
+      community.docker.docker_compose_v2:
+        project_src: "{{ qatu_api_config_dir }}-blue"
+        state: present
+        pull: never
+        recreate: always
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Wait for promoted Blue container state
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - "--format={{ '{{.State.Status}} {{.State.Health.Status}}' }}"
+          - qatu-api-blue
+      register: qatu_api_blue_state
+      changed_when: false
+      retries: "{{ qatu_api_health_retries }}"
+      delay: "{{ qatu_api_health_delay }}"
+      until:
+        - qatu_api_blue_state.rc == 0
+        - qatu_api_blue_state.stdout is search("running healthy")
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Probe promoted Blue health
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - qatu-api-blue
+          - wget
+          - -q
+          - -O
+          - /dev/null
+          - "http://127.0.0.1:{{ api_internal_port }}{{ qatu_api_ready_path }}"
+      register: qatu_api_blue_health
+      changed_when: false
+      retries: "{{ qatu_api_health_retries }}"
+      delay: "{{ qatu_api_health_delay }}"
+      until: qatu_api_blue_health.rc == 0
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Seed promoted Blue reference data
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - qatu-api-blue
+          - sequelize-cli
+          - db:seed
+          - --seed
+          - 20261010000023-seed-roles.js
+          - --seed
+          - 20261010000024-seed-categories.js
+      when:
+        - qatu_api_candidate_slot == 'green'
+        - seed_reference_data | default(false) | bool
+      changed_when: false
+
+    - name: Set canonical Blue fact for final LB switch
+      ansible.builtin.set_fact:
+        qatu_api_active_container_name: qatu-api-blue
+        qatu_api_commit_final_blue: true
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Promote candidate release metadata to canonical Blue
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir }}/candidate-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: |
+          {
+            "slot": "blue",
+            "container": "qatu-api-blue",
+            "image": "{{ api_image }}",
+            "image_version": "{{ api_image_version }}",
+            "sha": "{{ lookup('env', 'DEPLOYMENT_SHA') | default('unknown', true) }}"
+          }
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Switch LB back to canonical Blue and finalize state
+      ansible.builtin.include_role:
+        name: reverse-proxy
+      vars:
+        qatu_api_commit_final_blue: true
+      when: qatu_api_candidate_slot == 'green'
+
+    - name: Remove temporary Green staging container
+      community.docker.docker_container:
+        name: qatu-api-green
+        state: absent
+      when: qatu_api_candidate_slot == 'green'

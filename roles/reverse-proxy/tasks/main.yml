@@ -7,6 +7,8 @@
       - lb_container_name is defined
       - lb_http_port is defined
       - qatu_edge_network is defined
+      - qatu_net_network is defined
+      - qatu_backend_network is defined
       - public_hostname is defined
       - client_container_name is defined
       - client_internal_port is defined
@@ -22,6 +24,20 @@
 - name: Create qatu-edge external network
   community.docker.docker_network:
     name: "{{ qatu_edge_network }}"
+    driver: bridge
+    state: present
+  tags: [reverse-proxy, network]
+
+- name: Create qatu-net external network
+  community.docker.docker_network:
+    name: "{{ qatu_net_network }}"
+    driver: bridge
+    state: present
+  tags: [reverse-proxy, network]
+
+- name: Create qatu-backend external network
+  community.docker.docker_network:
+    name: "{{ qatu_backend_network }}"
     driver: bridge
     state: present
   tags: [reverse-proxy, network]
@@ -177,7 +193,7 @@
       - nginx
       - -s
       - reload
-  changed_when: true
+  changed_when: false
   tags: [reverse-proxy, switch]
 
 - name: Verify LB health after switch
@@ -208,6 +224,7 @@
   when:
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
+    - not (qatu_api_commit_final_blue | default(false) | bool)
   tags: [reverse-proxy, switch]
 
 - name: Retain previous release after successful LB switch
@@ -229,6 +246,7 @@
   when:
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
+    - not (qatu_api_commit_final_blue | default(false) | bool)
   tags: [reverse-proxy, switch]
 
 - name: Record active slot after successful LB switch
