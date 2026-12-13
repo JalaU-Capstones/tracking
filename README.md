@@ -161,6 +161,15 @@ Production API deployments use Blue/Green slots:
 - Only after validation succeeds are the active slot and release metadata switched and `qatu-lb` reloaded.
 - A failed candidate leaves both traffic routing and the active slot unchanged.
 
+Production client deployments use two SPA slots behind the same load balancer:
+
+- `qatu-client-blue` and `qatu-client-green` expose port `8080` and do not publish a host port.
+- The inactive slot is started from an `LTS-X.Y.Z` image and must pass `/healthz` and `/config.js` before `qatu-lb` changes.
+- A failed check does not reload Nginx, so the live slot keeps the traffic.
+- After a successful reload, the previous slot stays up for rollback.
+- State lives in `{{ qatu_base_dir }}/client/blue-green-state/`.
+- `playbooks/deploy-prod-client.yml` performs the switch. `playbooks/deploy-prod-client-rollback.yml` restores the retained slot.
+
 See [Blue/Green production guide](.docs/BLUE-GREEN-PRODUCTION.md) for state,
 validation, rollback, image pin, and troubleshooting procedures.
 

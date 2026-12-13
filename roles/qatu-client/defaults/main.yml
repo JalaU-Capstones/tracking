@@ -8,6 +8,8 @@
 # <env>/group_vars/all/vars.yml.
 
 qatu_client_config_dir: "{{ qatu_base_dir }}/client"
+qatu_client_blue_green_enabled: false
+qatu_client_state_dir: "{{ qatu_base_dir }}/client/blue-green-state"
 # auto recreates only when the compose config changes.
 # The development playbook sets always so the running container is replaced
 # (Recreate strategy), mirroring roles/qatu-api.

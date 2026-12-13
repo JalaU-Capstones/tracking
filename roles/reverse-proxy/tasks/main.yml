@@ -131,6 +131,48 @@
   when: qatu_api_blue_green_enabled | default(false) | bool
   tags: [reverse-proxy, config]
 
+- name: Check retained client slot before rendering the LB
+  ansible.builtin.stat:
+    path: "{{ qatu_client_state_dir | default(qatu_base_dir ~ '/client/blue-green-state') }}/active-slot"
+  register: qatu_client_lb_slot_stat
+  when:
+    - qatu_client_blue_green_enabled | default(false) | bool
+    - not (qatu_client_switch_requested | default(false) | bool)
+  tags: [reverse-proxy, config]
+
+- name: Read retained client slot before rendering the LB
+  ansible.builtin.slurp:
+    src: "{{ qatu_client_state_dir | default(qatu_base_dir ~ '/client/blue-green-state') }}/active-slot"
+  register: qatu_client_lb_slot_file
+  when:
+    - qatu_client_blue_green_enabled | default(false) | bool
+    - not (qatu_client_switch_requested | default(false) | bool)
+    - qatu_client_lb_slot_stat.stat.exists | default(false)
+    - qatu_client_lb_slot_stat.stat.isreg | default(false)
+    - qatu_client_lb_slot_stat.stat.size | default(0) | int > 0
+  failed_when: false
+  tags: [reverse-proxy, config]
+
+- name: Keep the recorded client upstream when this run is not switching it
+  ansible.builtin.set_fact:
+    qatu_client_active_container_name: >-
+      {{
+        'qatu-client-' ~ (
+          qatu_client_lb_slot_file.content | b64decode | trim | lower
+        )
+        if (
+          qatu_client_lb_slot_file is not skipped
+          and qatu_client_lb_slot_file.content is defined
+          and not (qatu_client_lb_slot_file.failed | default(false))
+          and (qatu_client_lb_slot_file.content | b64decode | trim | lower) in ['blue', 'green']
+        )
+        else client_container_name
+      }}
+  when:
+    - qatu_client_blue_green_enabled | default(false) | bool
+    - not (qatu_client_switch_requested | default(false) | bool)
+  tags: [reverse-proxy, config]
+
 - name: Ensure lb config directory exists
   ansible.builtin.file:
     path: "{{ reverse_proxy_config_dir }}"
@@ -222,6 +264,7 @@
     mode: "0640"
     content: "{{ qatu_api_previous_active_slot }}\n"
   when:
+    - qatu_lb_commit_api | default(true) | bool
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
     - not (qatu_api_commit_final_blue | default(false) | bool)
@@ -244,6 +287,7 @@
         else '{}\n'
       }}
   when:
+    - qatu_lb_commit_api | default(true) | bool
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
     - not (qatu_api_commit_final_blue | default(false) | bool)
@@ -257,6 +301,7 @@
     mode: "0640"
     content: "{{ qatu_api_active_container_name | regex_replace('^qatu-api-', '') }}\n"
   when:
+    - qatu_lb_commit_api | default(true) | bool
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
   tags: [reverse-proxy, switch]
@@ -265,7 +310,9 @@
   ansible.builtin.stat:
     path: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/candidate-release.json"
   register: qatu_api_candidate_release_stat
-  when: qatu_api_blue_green_enabled | default(false) | bool
+  when:
+    - qatu_lb_commit_api | default(true) | bool
+    - qatu_api_blue_green_enabled | default(false) | bool
   tags: [reverse-proxy, switch]
 
 - name: Record active release after successful LB switch
@@ -277,8 +324,77 @@
     group: "{{ qatu_group }}"
     mode: "0640"
   when:
+    - qatu_lb_commit_api | default(true) | bool
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_candidate_release_stat.stat.exists | default(false)
     - qatu_api_candidate_release_stat.stat.isreg | default(false)
     - qatu_api_candidate_release_stat.stat.size | default(0) | int > 0
+  tags: [reverse-proxy, switch]
+
+- name: Check the client release that was active before this switch
+  ansible.builtin.stat:
+    path: "{{ qatu_client_state_dir | default(qatu_base_dir ~ '/client/blue-green-state') }}/active-release.json"
+  register: qatu_client_previous_release_stat
+  when: qatu_client_switch_requested | default(false) | bool
+  tags: [reverse-proxy, switch]
+
+- name: Retain the previous client slot after the LB reload
+  ansible.builtin.copy:
+    dest: "{{ qatu_client_state_dir }}/previous-slot"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+    content: "{{ qatu_client_recorded_slot }}\n"
+  when:
+    - qatu_client_switch_requested | default(false) | bool
+    - qatu_client_recorded_slot | default('none') in ['blue', 'green']
+  tags: [reverse-proxy, switch]
+
+- name: Retain the previous client release after the LB reload
+  ansible.builtin.copy:
+    src: "{{ qatu_client_state_dir }}/active-release.json"
+    dest: "{{ qatu_client_state_dir }}/previous-release.json"
+    remote_src: true
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+  when:
+    - qatu_client_switch_requested | default(false) | bool
+    - qatu_client_previous_release_stat.stat.exists | default(false)
+    - qatu_client_previous_release_stat.stat.isreg | default(false)
+    - qatu_client_previous_release_stat.stat.size | default(0) | int > 0
+  tags: [reverse-proxy, switch]
+
+- name: Record the active client slot after the LB reload
+  ansible.builtin.copy:
+    dest: "{{ qatu_client_state_dir }}/active-slot"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+    content: "{{ qatu_client_active_container_name | regex_replace('^qatu-client-', '') }}\n"
+  when:
+    - qatu_client_switch_requested | default(false) | bool
+    - qatu_client_active_container_name is defined
+  tags: [reverse-proxy, switch]
+
+- name: Record the active client release after the LB reload
+  ansible.builtin.copy:
+    src: "{{ qatu_client_state_dir }}/candidate-release.json"
+    dest: "{{ qatu_client_state_dir }}/active-release.json"
+    remote_src: true
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+  when: qatu_client_switch_requested | default(false) | bool
+  tags: [reverse-proxy, switch]
+
+- name: Stop the legacy single client container after the first slot switch
+  community.docker.docker_container:
+    name: "{{ client_container_name }}"
+    state: stopped
+  when:
+    - qatu_client_switch_requested | default(false) | bool
+    - qatu_client_recorded_slot | default('none') == 'none'
+    - client_container_name | default('') not in ['qatu-client-blue', 'qatu-client-green']
+  failed_when: false
   tags: [reverse-proxy, switch]

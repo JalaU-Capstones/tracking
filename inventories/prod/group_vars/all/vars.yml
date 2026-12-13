@@ -29,6 +29,8 @@ client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('LTS-3
 require_lts_image: true
 qatu_api_blue_green_enabled: true
 qatu_api_state_dir: "{{ qatu_base_dir }}/api/blue-green-state"
+qatu_client_blue_green_enabled: true
+qatu_client_state_dir: "{{ qatu_base_dir }}/client/blue-green-state"
 qatu_api_health_retries: 30
 qatu_api_health_delay: 5
 qatu_api_ready_path: "/health"
