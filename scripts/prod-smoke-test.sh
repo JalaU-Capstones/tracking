@@ -7,9 +7,9 @@
 #   FRONTEND_URL  Public frontend origin, for example https://example.com
 #
 # Optional:
-#   SMOKE_RETRIES      Attempts per check (default 20)
-#   SMOKE_RETRY_DELAY  Seconds between attempts (default 5)
-#   SMOKE_TIMEOUT      curl timeout in seconds (default 10)
+#   SMOKE_RETRIES      Attempts per check (default 8)
+#   SMOKE_RETRY_DELAY  Seconds between attempts (default 3)
+#   SMOKE_TIMEOUT      curl timeout in seconds (default 5)
 #   ENV_FILE_PATH      API env file to inspect for RUN_SEEDS=false
 #   SMOKE_LOCAL=1      Inspect /opt/qatu/.env locally
 #   SMOKE_ENV_FILE     Override the local env path
@@ -29,9 +29,9 @@ require_var FRONTEND_URL
 
 API_URL="${API_URL%/}"
 FRONTEND_URL="${FRONTEND_URL%/}"
-SMOKE_RETRIES="${SMOKE_RETRIES:-20}"
-SMOKE_RETRY_DELAY="${SMOKE_RETRY_DELAY:-5}"
-SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-10}"
+SMOKE_RETRIES="${SMOKE_RETRIES:-8}"
+SMOKE_RETRY_DELAY="${SMOKE_RETRY_DELAY:-3}"
+SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-5}"
 
 case "$SMOKE_RETRIES" in ''|*[!0-9]*) printf 'SMOKE_RETRIES must be a positive integer.\n' >&2; exit 1 ;; esac
 case "$SMOKE_RETRY_DELAY" in ''|*[!0-9]*) printf 'SMOKE_RETRY_DELAY must be a non-negative integer.\n' >&2; exit 1 ;; esac

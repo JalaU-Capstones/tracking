@@ -50,6 +50,43 @@
       }}
     qatu_client_rollback_requested: "{{ qatu_client_rollback | default(false) | bool }}"
 
+- name: Read active client release metadata for duplicate-version guard
+  ansible.builtin.stat:
+    path: "{{ qatu_client_state_dir }}/active-release.json"
+  register: qatu_client_active_release_stat
+  when: not (qatu_client_rollback_requested | bool)
+
+- name: Read active client release metadata
+  ansible.builtin.slurp:
+    src: "{{ qatu_client_state_dir }}/active-release.json"
+  register: qatu_client_active_release_file
+  when:
+    - not (qatu_client_rollback_requested | bool)
+    - qatu_client_active_release_stat.stat.exists | default(false)
+    - qatu_client_active_release_stat.stat.isreg | default(false)
+    - qatu_client_active_release_stat.stat.size | default(0) | int > 0
+  failed_when: false
+
+- name: Reject a redundant client candidate unless forced
+  ansible.builtin.assert:
+    that: false
+    fail_msg: >-
+      Redundant deployment refused: candidate client image_version
+      {{ client_image_version }} matches the currently active blue
+      release. Set DEPLOY_FORCE=true only to force a cutover.
+  when:
+    - not (qatu_client_rollback_requested | bool)
+    - qatu_client_recorded_slot == 'blue'
+    - qatu_client_active_release_file is not skipped
+    - qatu_client_active_release_file.content is defined
+    - not (qatu_client_active_release_file.failed | default(false))
+    - >-
+      (
+        qatu_client_active_release_file.content
+        | b64decode
+        | from_json
+      ).image_version | default('') == client_image_version
+
 - name: Select the inactive client slot
   ansible.builtin.set_fact:
     qatu_client_candidate_slot: >-

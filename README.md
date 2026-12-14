@@ -777,6 +777,41 @@ secrets to the client container.
 
 ---
 
+### CD variables and secrets
+
+Set these in GitHub Actions or GitLab CI; do not commit real values.
+
+| Name | Required | GitHub/GitLab scope | Default / format |
+| --- | --- | --- | --- |
+| `TARGET_HOST_IP` | Required for deploy | GitHub/GitLab variable | Production/Development target IP or hostname |
+| `TARGET_SSH_USER` | Required for deploy | GitHub/GitLab variable | SSH account on the target |
+| `BASTION_HOST` | Required for deploy | GitHub/GitLab variable | SSH bastion hostname |
+| `BASTION_USER` | Required for deploy | GitHub/GitLab variable | SSH bastion account |
+| `PUBLIC_HOSTNAME` | Required for deploy | GitHub/GitLab variable | Public base hostname |
+| `API_IMAGE` | Optional | GitHub/GitLab variable/alias | Candidate `ghcr.io/jalau-capstones/qatu-api:LTS-X.Y.Z` |
+| `API_IMAGE_VERSION` | Optional | GitHub/GitLab variable/alias | `LTS-X.Y.Z`; defaults by GHCR latest-resolution |
+| `CLIENT_IMAGE` | Optional | GitHub/GitLab variable/alias | Candidate `ghcr.io/jalau-capstones/qatu-client:LTS-X.Y.Z` |
+| `CLIENT_IMAGE_VERSION` | Optional | GitHub/GitLab variable/alias | `LTS-X.Y.Z`; defaults by GHCR latest-resolution |
+| `PROD_API_IMAGE` | Optional | GitHub/GitLab variable | CI alias for `API_IMAGE` |
+| `PROD_API_IMAGE_VERSION` | Optional | GitHub/GitLab variable | CI alias for `API_IMAGE_VERSION` |
+| `PROD_CLIENT_IMAGE` | Optional | GitHub/GitLab variable | CI alias for `CLIENT_IMAGE` |
+| `PROD_CLIENT_IMAGE_VERSION` | Optional | GitHub/GitLab variable | CI alias for `CLIENT_IMAGE_VERSION` |
+| `DEPLOY_FORCE` | Optional | CI variable or playbook env | `true` to force same-version cutover; default `false` |
+| `SMOKE_RETRIES` | Optional | CI variable or playbook env | Per-check attempts; default `8` |
+| `SMOKE_RETRY_DELAY` | Optional | CI variable or playbook env | Seconds; default `3` |
+| `SMOKE_TIMEOUT` | Optional | CI variable or playbook env | Curl seconds; default `5` |
+| `PROD_VAULT_YML` | Required for production | GitHub/GitLab secret/file | Encrypted Ansible vault YAML |
+| `PROD_VAULT_PASSWORD` | Required for production | GitHub/GitLab secret | Vault password |
+| `PROD_TARGET_SSH_KEY` | Required for production | GitHub/GitLab secret/file | Target PEM/base64 PEM |
+| `PROD_BASTION_SSH_KEY` | Required for production | GitHub/GitLab secret/file | Bastion PEM/base64 PEM |
+| `ROLLBACK_CONFIRM` | Required for GitLab rollback | GitLab protected variable | Exact `ROLLBACK` |
+| `ROLLBACK_OPERATOR` | Required for rollback | GitHub input/GitLab variable | Operator name or handle |
+| `ROLLBACK_REASON` | Required for rollback | GitHub input/GitLab variable | Incident/change reason |
+| `ROLLBACK_AUTHORIZED` | Required for CLI/API rollback | Playbook environment | Exact `true` |
+| `TARGET_LTS_VERSION` | Optional | CLI/CI rollback input | `LTS-X.Y.Z`; omitted uses previous release |
+
+See [Blue/Green production guide](.docs/BLUE-GREEN-PRODUCTION.md).
+
 ## Verify
 
 After a successful deploy, run these checks from the operator

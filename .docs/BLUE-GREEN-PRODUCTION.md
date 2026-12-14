@@ -70,6 +70,12 @@ The cold-start case deploys Blue directly on `5000:3000` when no active slot
 exists, then sets the final active slot to Blue. Both cold start and upgrade
 must end with Blue listening on port `5000`.
 
+The shared client behavior uses `qatu-client-blue` and `qatu-client-green`.
+On a fresh deployment, `qatu-client-blue` is established first and `qatu-lb`
+is pointed to it, preventing a `502 Bad Gateway` while a cold-start global
+`deploy.yml` run is creating application containers. On upgrades, the inactive
+client slot is validated with `/healthz` and `/config.js` before LB cutover.
+
 ## Dynamic LTS image resolution
 
 Manual Ansible runs query GHCR

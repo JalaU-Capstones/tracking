@@ -315,6 +315,44 @@
              if qatu_api_active_slot in ['blue', 'green']
              else 'none' }}
 
+    - name: Check active release metadata for duplicate-version guard
+      ansible.builtin.stat:
+        path: "{{ qatu_api_state_dir }}/active-release.json"
+      register: qatu_api_duplicate_active_release_stat
+      when: not (qatu_api_rollback_requested | default(false) | bool)
+
+    - name: Read active release metadata for duplicate-version guard
+      ansible.builtin.slurp:
+        src: "{{ qatu_api_state_dir }}/active-release.json"
+      register: qatu_api_duplicate_active_release_file
+      when:
+        - not (qatu_api_rollback_requested | default(false) | bool)
+        - qatu_api_duplicate_active_release_stat.stat.exists | default(false)
+        - qatu_api_duplicate_active_release_stat.stat.isreg | default(false)
+        - qatu_api_duplicate_active_release_stat.stat.size | default(0) | int > 0
+      failed_when: false
+
+    - name: Reject a redundant API candidate unless forced
+      ansible.builtin.assert:
+        that: false
+        fail_msg: >-
+          Redundant deployment refused: candidate API image_version
+          {{ api_image_version }} matches the currently active blue
+          release. Set DEPLOY_FORCE=true only to force a cutover.
+      when:
+        - not (qatu_api_rollback_requested | default(false) | bool)
+        - qatu_api_active_slot == 'blue'
+        - qatu_api_duplicate_active_release_file is not skipped
+        - qatu_api_duplicate_active_release_file.content is defined
+        - not (qatu_api_duplicate_active_release_file.failed | default(false))
+        - >-
+          (
+            qatu_api_duplicate_active_release_file.content
+            | b64decode
+            | from_json
+          ).image_version | default('') == api_image_version
+        - not (lookup('env', 'DEPLOY_FORCE') | default('false', true) | bool)
+
     - name: Select deployment candidate and prior slot
       ansible.builtin.set_fact:
         qatu_api_candidate_slot: >-
@@ -688,6 +726,16 @@
       vars:
         qatu_api_commit_final_blue: true
       when: qatu_api_candidate_slot == 'green'
+
+    - name: Establish canonical Blue and switch LB for a cold-start deployment
+      ansible.builtin.include_role:
+        name: reverse-proxy
+      vars:
+        qatu_api_commit_final_blue: true
+      when:
+        - not (qatu_api_rollback_requested | default(false) | bool)
+        - qatu_api_candidate_slot == 'blue'
+        - qatu_api_active_slot == 'none'
 
     - name: Remove temporary Green staging container
       community.docker.docker_container:

@@ -13,9 +13,9 @@
   gather_facts: false
   become: true
   vars:
-    prod_smoke_retries: "{{ lookup('env', 'SMOKE_RETRIES') | default('20', true) }}"
-    prod_smoke_retry_delay: "{{ lookup('env', 'SMOKE_RETRY_DELAY') | default('5', true) }}"
-    prod_smoke_timeout: "{{ lookup('env', 'SMOKE_TIMEOUT') | default('10', true) }}"
+    prod_smoke_retries: "{{ lookup('env', 'SMOKE_RETRIES') | default('8', true) }}"
+    prod_smoke_retry_delay: "{{ lookup('env', 'SMOKE_RETRY_DELAY') | default('3', true) }}"
+    prod_smoke_timeout: "{{ lookup('env', 'SMOKE_TIMEOUT') | default('5', true) }}"
   pre_tasks:
     - name: Validate bastion configuration
       ansible.builtin.assert:
@@ -37,15 +37,21 @@
           ansible.builtin.include_role:
             name: reverse-proxy
 
-        - name: Run the production smoke suite
+        - name: Copy the bounded production smoke suite to the target
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../scripts/prod-smoke-test.sh"
+            dest: /tmp/qatu-prod-smoke-test.sh
+            owner: root
+            group: root
+            mode: "0700"
+
+        - name: Run the production smoke suite on the production host
           ansible.builtin.command:
             argv:
+              - timeout
+              - "180"
               - sh
-              - "{{ playbook_dir }}/../scripts/prod-smoke-test.sh"
-          args:
-            chdir: "{{ playbook_dir }}/.."
-          delegate_to: localhost
-          become: false
+              - /tmp/qatu-prod-smoke-test.sh
           environment:
             API_URL: "{{ api_url }}"
             FRONTEND_URL: "{{ frontend_url }}"
@@ -55,6 +61,11 @@
             ENV_FILE_PATH: ""
           register: qatu_prod_smoke
           changed_when: false
+
+        - name: Remove the temporary production smoke suite
+          ansible.builtin.file:
+            path: /tmp/qatu-prod-smoke-test.sh
+            state: absent
 
         - name: Enforce RUN_SEEDS=false in the active API container
           ansible.builtin.command:

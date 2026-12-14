@@ -23,6 +23,7 @@ api_image: "{{ lookup('env', 'API_IMAGE') | default('ghcr.io/jalau-capstones/qat
 api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('latest', true) }}"
 client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capstones/qatu-client:latest', true) }}"
 client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('latest', true) }}"
+node_env: "{{ lookup('env', 'NODE_ENV') | default('development', true) }}"
 
 # SonarQube (per ADR-027 + ADR-028)
 sonarqube_enabled: true

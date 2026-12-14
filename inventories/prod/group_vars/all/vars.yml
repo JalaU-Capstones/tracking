@@ -27,6 +27,7 @@ api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('', true) }}
 client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capstones/qatu-client:LTS-3.1.0', true) }}"
 client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('LTS-3.1.0', true) }}"
 require_lts_image: true
+node_env: "{{ lookup('env', 'NODE_ENV') | default('production', true) }}"
 qatu_api_blue_green_enabled: true
 qatu_api_state_dir: "{{ qatu_base_dir }}/api/blue-green-state"
 qatu_client_blue_green_enabled: true
