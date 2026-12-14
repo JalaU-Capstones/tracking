@@ -36,7 +36,7 @@
       - client_image.split(':')[-1] == client_image_version
     fail_msg: >-
       Production requires an explicit LTS client tag such as
-      ghcr.io/jalau-capstones/qatu-client:LTS-3.1.0.
+      ghcr.io/jalau-capstones/qatu-client:LTS-3.3.0.
       latest, DEV-X.Y.Z, and vX.Y.Z are refused.
     quiet: true
   when: require_lts_image | default(false) | bool

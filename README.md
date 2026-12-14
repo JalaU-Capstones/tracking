@@ -194,17 +194,28 @@ the client or production.
 
 `ansible_host` is `TARGET_HOST_IP`. The bastion is `BASTION_HOST` and
 `BASTION_USER`. Leave `API_IMAGE` and `CLIENT_IMAGE` empty in `.env`
-so the production pin is used.
+to use the inventory resolution/fallback.
 
 ### Images
 
-Production is pinned to `LTS-3.1.0` for the API and the client. The
-play fails unless both the image tag and `*_IMAGE_VERSION` are
-`LTS-X.Y.Z`. `latest`, `DEV-X.Y.Z`, and `vX.Y.Z` are refused. `vX.Y.Z`
-is the git tag and the registry tag published before promotion.
-Production uses the LTS tag created after acceptance.
+Production deploys resolve the latest published `LTS-X.Y.Z` tag from
+GHCR at deploy time. `scripts/deploy-prod-client.sh` exports
+`CLIENT_IMAGE` and `CLIENT_IMAGE_VERSION`, and the production inventory
+reads them through `lookup('env', ...)`, overriding the static fallback.
+Leave `PROD_CLIENT_IMAGE` and `PROD_CLIENT_IMAGE_VERSION` unset in GitHub
+repository variables so this dynamic resolution is used.
 
-To upgrade, change the four image lines in
+The client static fallback in
+`inventories/prod/group_vars/all/vars.yml` is `LTS-3.3.0` (the next
+planned production release) and is used only for manual runs without
+those environment variables. The API role resolves the latest published
+LTS tag when its pin is omitted. The play fails unless both the image
+tag and `*_IMAGE_VERSION` are `LTS-X.Y.Z`. `latest`, `DEV-X.Y.Z`, and
+`vX.Y.Z` are refused. `vX.Y.Z` is the git tag and the registry tag
+published before promotion. Production uses the LTS tag created after
+acceptance.
+
+To pin a manual deployment, set the four image lines in
 `inventories/prod/group_vars/all/vars.yml` to the new LTS tag, review
 that change, then run the production command below again.
 

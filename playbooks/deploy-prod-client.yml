@@ -3,8 +3,8 @@
 # The inactive slot is checked for /healthz and /config.js first. If either
 # check fails, this play stops before nginx reload and the live slot stays.
 #
-#   CLIENT_IMAGE=ghcr.io/jalau-capstones/qatu-client:LTS-3.2.0 \
-#   CLIENT_IMAGE_VERSION=LTS-3.2.0 \
+#   CLIENT_IMAGE=ghcr.io/jalau-capstones/qatu-client:LTS-3.3.0 \
+#   CLIENT_IMAGE_VERSION=LTS-3.3.0 \
 #   bash -c '. ./scripts/load-env.sh && ansible-playbook \
 #     -i inventories/prod/hosts.yml playbooks/deploy-prod-client.yml \
 #     --vault-password-file ~/.vault-pass-qatu'
