@@ -185,6 +185,14 @@
     - not (qatu_client_switch_requested | default(false) | bool)
   tags: [reverse-proxy, config]
 
+- name: Set the client upstream for an explicit slot switch
+  ansible.builtin.set_fact:
+    qatu_client_active_container_name: "qatu-client-{{ qatu_client_candidate_slot }}"
+  when:
+    - qatu_client_switch_requested | default(false) | bool
+    - qatu_client_candidate_slot | default('') in ['blue', 'green']
+  tags: [reverse-proxy, config]
+
 - name: Ensure lb config directory exists
   ansible.builtin.file:
     path: "{{ reverse_proxy_config_dir }}"
@@ -279,7 +287,9 @@
     - qatu_lb_commit_api | default(true) | bool
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
-    - qatu_api_previous_active_slot | default('none') != 'none'
+    - >-
+      qatu_api_previous_active_slot | default('none') != 'none'
+      or qatu_api_commit_final_blue | default(false) | bool
     - not (qatu_api_commit_final_blue | default(false) | bool)
   tags: [reverse-proxy, switch]
 
