@@ -193,6 +193,58 @@
     - qatu_client_candidate_slot | default('') in ['blue', 'green']
   tags: [reverse-proxy, config]
 
+- name: Check the committed client slot immediately before LB render
+  ansible.builtin.stat:
+    path: "{{ qatu_client_state_dir | default(qatu_base_dir ~ '/client/blue-green-state') }}/active-slot"
+  register: qatu_client_lb_committed_slot_stat
+  when: qatu_client_blue_green_enabled | default(false) | bool
+  tags: [reverse-proxy, config]
+
+- name: Read the committed client slot immediately before LB render
+  ansible.builtin.slurp:
+    src: "{{ qatu_client_state_dir | default(qatu_base_dir ~ '/client/blue-green-state') }}/active-slot"
+  register: qatu_client_lb_committed_slot_file
+  when:
+    - qatu_client_blue_green_enabled | default(false) | bool
+    - qatu_client_lb_committed_slot_stat.stat.exists | default(false)
+    - qatu_client_lb_committed_slot_stat.stat.isreg | default(false)
+    - qatu_client_lb_committed_slot_stat.stat.size | default(0) | int > 0
+  failed_when: false
+  tags: [reverse-proxy, config]
+
+- name: Resolve the client upstream from the committed slot or pending candidate
+  ansible.builtin.set_fact:
+    qatu_client_active_container_name: >-
+      {{
+        'qatu-client-' ~ qatu_client_candidate_slot
+        if (
+          qatu_client_switch_requested | default(false) | bool
+          and qatu_client_candidate_slot | default('') in ['blue', 'green']
+        )
+        else (
+          'qatu-client-' ~ (
+            qatu_client_lb_committed_slot_file.content
+            | b64decode
+            | trim
+            | lower
+          )
+          if (
+            qatu_client_lb_committed_slot_file is not skipped
+            and qatu_client_lb_committed_slot_file.content is defined
+            and not (qatu_client_lb_committed_slot_file.failed | default(false))
+            and (
+              qatu_client_lb_committed_slot_file.content
+              | b64decode
+              | trim
+              | lower
+            ) in ['blue', 'green']
+          )
+          else 'qatu-client-blue'
+        )
+      }}
+  when: qatu_client_blue_green_enabled | default(false) | bool
+  tags: [reverse-proxy, config]
+
 - name: Ensure lb config directory exists
   ansible.builtin.file:
     path: "{{ reverse_proxy_config_dir }}"
