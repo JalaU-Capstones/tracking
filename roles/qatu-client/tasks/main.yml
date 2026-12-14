@@ -29,6 +29,54 @@
     quiet: true
   tags: [qatu-client, preflight]
 
+- name: Resolve latest production LTS client image when the pin is omitted
+  when:
+    - require_lts_image | default(false) | bool
+    - (client_image_version | default('') | trim | length == 0)
+      or (client_image | default('') | trim | length == 0)
+  tags: [qatu-client, preflight]
+  block:
+    - name: Get GHCR registry token for the client
+      ansible.builtin.uri:
+        url: "https://ghcr.io/token?service=ghcr.io&scope=repository:jalau-capstones/qatu-client:pull"
+        return_content: true
+        status_code: 200
+      register: qatu_client_ghcr_token_response
+
+    - name: Query published GHCR client tags
+      ansible.builtin.uri:
+        url: "https://ghcr.io/v2/jalau-capstones/qatu-client/tags/list?n=1000"
+        headers:
+          Authorization: "Bearer {{ qatu_client_ghcr_token_response.json.token }}"
+        return_content: true
+        status_code: 200
+      register: qatu_client_ghcr_tags
+
+    - name: Select highest semantic LTS client tag
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          set -o pipefail
+          printf '%s\n' {{ qatu_client_ghcr_tags.json.tags | default([]) | join(' ') | quote }} |
+            grep -E '^LTS-[0-9]+\.[0-9]+\.[0-9]+$' |
+            sort -V |
+            tail -n 1
+      args:
+        executable: /bin/bash
+      register: qatu_client_latest_lts_result
+      changed_when: false
+
+    - name: Require a published LTS client tag
+      ansible.builtin.assert:
+        that:
+          - qatu_client_latest_lts_result.stdout | trim | length > 0
+        fail_msg: "No published ghcr.io/jalau-capstones/qatu-client:LTS-X.Y.Z tag was found."
+
+    - name: Apply resolved latest LTS client image
+      ansible.builtin.set_fact:
+        client_image: "ghcr.io/jalau-capstones/qatu-client:{{ qatu_client_latest_lts_result.stdout | trim }}"
+        client_image_version: "{{ qatu_client_latest_lts_result.stdout | trim }}"
+
 - name: Refuse a non-LTS client image when the inventory requires one
   ansible.builtin.assert:
     that:

@@ -21,6 +21,18 @@
     quiet: true
   tags: [reverse-proxy, preflight]
 
+- name: Ensure Blue/Green state directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0750"
+  loop:
+    - "{{ qatu_api_state_dir | default(qatu_base_dir ~ '/api/blue-green-state') }}"
+    - "{{ qatu_client_state_dir | default(qatu_base_dir ~ '/client/blue-green-state') }}"
+  tags: [reverse-proxy, dirs]
+
 - name: Create qatu-edge external network
   community.docker.docker_network:
     name: "{{ qatu_edge_network }}"

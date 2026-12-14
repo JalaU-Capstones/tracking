@@ -29,8 +29,8 @@ registry_host: "{{ lookup('env', 'REGISTRY_HOST') | default('ghcr.io', true) }}"
 ghcr_registry_required: "{{ lookup('env', 'GHCR_REGISTRY_REQUIRED') | default('false', true) | bool }}"
 api_image: "{{ lookup('env', 'API_IMAGE') | default('', true) }}"
 api_image_version: "{{ lookup('env', 'API_IMAGE_VERSION') | default('', true) }}"
-client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('ghcr.io/jalau-capstones/qatu-client:LTS-3.3.0', true) }}"
-client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('LTS-3.3.0', true) }}"
+client_image: "{{ lookup('env', 'CLIENT_IMAGE') | default('', true) }}"
+client_image_version: "{{ lookup('env', 'CLIENT_IMAGE_VERSION') | default('', true) }}"
 require_lts_image: true
 node_env: "{{ lookup('env', 'NODE_ENV') | default('production', true) }}"
 qatu_api_blue_green_enabled: true
