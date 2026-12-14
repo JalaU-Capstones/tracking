@@ -332,13 +332,28 @@
         - qatu_api_duplicate_active_release_stat.stat.size | default(0) | int > 0
       failed_when: false
 
-    - name: Reject a redundant API candidate unless forced
-      ansible.builtin.assert:
-        that: false
-        fail_msg: >-
-          Redundant deployment refused: candidate API image_version
+    - name: Short-circuit a redundant API candidate unless forced
+      ansible.builtin.debug:
+        msg: >-
+          Redundant deployment skipped: candidate API image_version
           {{ api_image_version }} matches the currently active blue
           release. Set DEPLOY_FORCE=true only to force a cutover.
+      when:
+        - not (qatu_api_rollback_requested | default(false) | bool)
+        - qatu_api_active_slot == 'blue'
+        - qatu_api_duplicate_active_release_file is not skipped
+        - qatu_api_duplicate_active_release_file.content is defined
+        - not (qatu_api_duplicate_active_release_file.failed | default(false))
+        - >-
+          (
+            qatu_api_duplicate_active_release_file.content
+            | b64decode
+            | from_json
+          ).image_version | default('') == api_image_version
+        - not (lookup('env', 'DEPLOY_FORCE') | default('false', true) | bool)
+
+    - name: End an unchanged API deployment without staging or cutover
+      ansible.builtin.meta: end_host
       when:
         - not (qatu_api_rollback_requested | default(false) | bool)
         - qatu_api_active_slot == 'blue'
