@@ -59,7 +59,15 @@ http {
         }
 
         location / {
-            set $client_upstream "http://{{ qatu_client_active_container_name | default(client_container_name) }}:{{ client_internal_port }}";
+{% if qatu_client_candidate_slot | default('') in ['blue', 'green'] %}
+            set $client_upstream "http://qatu-client-{{ qatu_client_candidate_slot }}:{{ client_internal_port }}";
+{% elif qatu_client_active_container_name | default('') is match('^qatu-client-(blue|green)$') %}
+            set $client_upstream "http://{{ qatu_client_active_container_name }}:{{ client_internal_port }}";
+{% elif qatu_client_recorded_slot | default('') in ['blue', 'green'] %}
+            set $client_upstream "http://qatu-client-{{ qatu_client_recorded_slot }}:{{ client_internal_port }}";
+{% else %}
+            set $client_upstream "http://qatu-client-blue:{{ client_internal_port }}";
+{% endif %}
             proxy_pass $client_upstream$request_uri;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
