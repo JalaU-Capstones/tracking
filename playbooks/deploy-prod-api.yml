@@ -44,13 +44,15 @@
               - "{{ playbook_dir }}/../scripts/prod-smoke-test.sh"
           args:
             chdir: "{{ playbook_dir }}/.."
+          delegate_to: localhost
+          become: false
           environment:
             API_URL: "{{ api_url }}"
             FRONTEND_URL: "{{ frontend_url }}"
             SMOKE_RETRIES: "{{ prod_smoke_retries }}"
             SMOKE_RETRY_DELAY: "{{ prod_smoke_retry_delay }}"
             SMOKE_TIMEOUT: "{{ prod_smoke_timeout }}"
-            ENV_FILE_PATH: "{{ lookup('env', 'ENV_FILE_PATH') | default('', true) }}"
+            ENV_FILE_PATH: ""
           register: qatu_prod_smoke
           changed_when: false
 
