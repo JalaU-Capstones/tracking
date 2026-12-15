@@ -339,7 +339,6 @@
         group: "{{ qatu_group }}"
         mode: "0640"
       vars:
-        client_image: "{{ client_image }}"
         client_slot_container_name: qatu-client-blue
 
     - name: Start the promoted Blue client
