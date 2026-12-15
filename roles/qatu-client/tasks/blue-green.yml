@@ -1,7 +1,7 @@
 ---
-# Production client slots. The inactive slot is started and checked before
-# qatu-lb moves. A failed check never reaches the reverse-proxy include, so
-# the live upstream stays on the slot already recorded in active-slot.
+# Production client slots. Blue is the only live slot; Green is the retained
+# rollback slot. New images are validated before qatu-lb is reloaded.
+
 - name: Ensure client Blue/Green state directory exists
   ansible.builtin.file:
     path: "{{ qatu_client_state_dir }}"
@@ -10,255 +10,257 @@
     group: "{{ qatu_group }}"
     mode: "0750"
 
-- name: Check retained client active slot
-  ansible.builtin.stat:
-    path: "{{ qatu_client_state_dir }}/active-slot"
-  register: qatu_client_active_slot_stat
-
-- name: Read retained client active slot
+- name: Read the retained client active slot
   ansible.builtin.slurp:
     src: "{{ qatu_client_state_dir }}/active-slot"
   register: qatu_client_active_slot_file
-  when:
-    - qatu_client_active_slot_stat.stat.exists | default(false)
-    - qatu_client_active_slot_stat.stat.isreg | default(false)
-    - qatu_client_active_slot_stat.stat.size | default(0) | int > 0
   failed_when: false
 
-- name: Normalize the recorded client slot
+- name: Normalize the retained client active slot
   ansible.builtin.set_fact:
     qatu_client_recorded_slot: >-
       {{
         (
-          qatu_client_active_slot_file.content
-          | b64decode
-          | trim
-          | lower
+          qatu_client_active_slot_file.content | b64decode | trim | lower
         )
         if (
-          qatu_client_active_slot_file is not skipped
-          and qatu_client_active_slot_file.content is defined
+          qatu_client_active_slot_file.content is defined
           and not (qatu_client_active_slot_file.failed | default(false))
-          and (
-            qatu_client_active_slot_file.content
-            | b64decode
-            | trim
-            | lower
-          ) in ['blue', 'green']
-        )
-        else 'none'
+          and (qatu_client_active_slot_file.content | b64decode | trim | lower)
+            in ['blue', 'green']
+        ) else 'none'
       }}
     qatu_client_rollback_requested: "{{ qatu_client_rollback | default(false) | bool }}"
 
-- name: Remove stale Green state and container on a cold first deployment
-  when:
-    - not (qatu_client_rollback_requested | bool)
-    - qatu_client_recorded_slot == 'none'
-  block:
-    - name: Remove stale client Green container
-      community.docker.docker_container:
-        name: qatu-client-green
-        state: absent
-      failed_when: false
-
-    - name: Clear stale first-deployment Green state
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: absent
-      loop:
-        - "{{ qatu_client_state_dir }}/green-release.json"
-        - "{{ qatu_client_state_dir }}/previous-release.json"
-        - "{{ qatu_client_state_dir }}/previous-slot"
-        - "{{ qatu_client_state_dir }}/candidate-release.json"
-
-- name: Read active client release metadata for duplicate-version guard
-  ansible.builtin.stat:
-    path: "{{ qatu_client_state_dir }}/active-release.json"
-  register: qatu_client_active_release_stat
-  when: not (qatu_client_rollback_requested | bool)
-
-- name: Read active client release metadata
+- name: Read the retained client active release
   ansible.builtin.slurp:
     src: "{{ qatu_client_state_dir }}/active-release.json"
   register: qatu_client_active_release_file
-  when:
-    - not (qatu_client_rollback_requested | bool)
-    - qatu_client_active_release_stat.stat.exists | default(false)
-    - qatu_client_active_release_stat.stat.isreg | default(false)
-    - qatu_client_active_release_stat.stat.size | default(0) | int > 0
   failed_when: false
 
-- name: Parse active client release metadata safely
-  when:
-    - not (qatu_client_rollback_requested | bool)
-    - qatu_client_active_release_file is not skipped
-    - qatu_client_active_release_file.content is defined
-    - not (qatu_client_active_release_file.failed | default(false))
-  block:
-    - name: Store active client release version
-      ansible.builtin.set_fact:
-        qatu_client_active_release_version: >-
-          {{
-            (
-              qatu_client_active_release_file.content
-              | b64decode
-              | from_json
-            ).image_version
-            | default('', true)
-          }}
-  rescue:
-    - name: Mark malformed active client release metadata
-      ansible.builtin.set_fact:
-        qatu_client_active_release_version: ""
-
-- name: Short-circuit a redundant client candidate unless forced
-  ansible.builtin.debug:
-    msg: >-
-      Redundant deployment skipped: candidate client image_version
-      {{ client_image_version }} matches the currently active
-      {{ qatu_client_recorded_slot }} release. Set DEPLOY_FORCE=true only
-      to force a cutover.
-  when:
-    - not (qatu_client_rollback_requested | bool)
-    - qatu_client_recorded_slot in ['blue', 'green']
-    - qatu_client_active_release_file is not skipped
-    - qatu_client_active_release_file.content is defined
-    - not (qatu_client_active_release_file.failed | default(false))
-    - qatu_client_active_release_version | default('') == client_image_version
-    - not (lookup('env', 'DEPLOY_FORCE') | default('false', true) | bool)
-
-- name: End an unchanged client deployment without staging or cutover
-  ansible.builtin.meta: end_host
-  when:
-    - not (qatu_client_rollback_requested | bool)
-    - qatu_client_recorded_slot in ['blue', 'green']
-    - qatu_client_active_release_file is not skipped
-    - qatu_client_active_release_file.content is defined
-    - not (qatu_client_active_release_file.failed | default(false))
-    - qatu_client_active_release_version | default('') == client_image_version
-    - not (lookup('env', 'DEPLOY_FORCE') | default('false', true) | bool)
-
-- name: Select the inactive client slot
+- name: Parse the retained client active release
   ansible.builtin.set_fact:
-    qatu_client_candidate_slot: >-
+    qatu_client_active_release: >-
       {{
-        'blue'
-        if qatu_client_recorded_slot == 'none'
-        else ('green' if qatu_client_recorded_slot == 'blue' else 'blue')
+        (qatu_client_active_release_file.content | b64decode | from_json)
+        if (
+          qatu_client_active_release_file.content is defined
+          and not (qatu_client_active_release_file.failed | default(false))
+        ) else {}
       }}
-
-- name: Check retained previous client slot
-  ansible.builtin.stat:
-    path: "{{ qatu_client_state_dir }}/previous-slot"
-  register: qatu_client_previous_slot_stat
-  when: qatu_client_rollback_requested
-
-- name: Read retained previous client slot
-  ansible.builtin.slurp:
-    src: "{{ qatu_client_state_dir }}/previous-slot"
-  register: qatu_client_previous_slot_file
-  when:
-    - qatu_client_rollback_requested
-    - qatu_client_previous_slot_stat.stat.exists | default(false)
-    - qatu_client_previous_slot_stat.stat.isreg | default(false)
-    - qatu_client_previous_slot_stat.stat.size | default(0) | int > 0
+    qatu_client_active_release_version: >-
+      {{
+        (
+          qatu_client_active_release_file.content | b64decode | from_json
+        ).image_version | default('')
+        if qatu_client_active_release_file.content is defined else ''
+      }}
   failed_when: false
 
-- name: Check retained previous client release
-  ansible.builtin.stat:
-    path: "{{ qatu_client_state_dir }}/previous-release.json"
-  register: qatu_client_previous_release_stat
-  when: qatu_client_rollback_requested
-
-- name: Read retained previous client release
+- name: Read the retained client previous release for rollback
   ansible.builtin.slurp:
     src: "{{ qatu_client_state_dir }}/previous-release.json"
   register: qatu_client_previous_release_file
-  when:
-    - qatu_client_rollback_requested
-    - qatu_client_previous_release_stat.stat.exists | default(false)
-    - qatu_client_previous_release_stat.stat.isreg | default(false)
-    - qatu_client_previous_release_stat.stat.size | default(0) | int > 0
   failed_when: false
 
-- name: Require a retained client release before rollback
+- name: Read the retained client Green release
+  ansible.builtin.slurp:
+    src: "{{ qatu_client_state_dir }}/green-release.json"
+  register: qatu_client_green_release_file
+  failed_when: false
+
+- name: Parse the retained client Green release
+  ansible.builtin.set_fact:
+    qatu_client_green_release: >-
+      {{
+        (qatu_client_green_release_file.content | b64decode | from_json)
+        if (
+          qatu_client_green_release_file.content is defined
+          and not (qatu_client_green_release_file.failed | default(false))
+        ) else {}
+      }}
+    qatu_client_green_release_version: >-
+      {{
+        (
+          qatu_client_green_release_file.content | b64decode | from_json
+        ).image_version | default('')
+        if qatu_client_green_release_file.content is defined else ''
+      }}
+    qatu_client_previous_release_image: >-
+      {{
+        (
+          qatu_client_previous_release_file.content | b64decode | from_json
+        ).image | default('')
+        if (
+          qatu_client_previous_release_file.content is defined
+          and not (qatu_client_previous_release_file.failed | default(false))
+        ) else ''
+      }}
+    qatu_client_previous_release_sha: >-
+      {{
+        (
+          qatu_client_previous_release_file.content | b64decode | from_json
+        ).sha | default('')
+        if (
+          qatu_client_previous_release_file.content is defined
+          and not (qatu_client_previous_release_file.failed | default(false))
+        ) else ''
+      }}
+  failed_when: false
+
+- name: Require complete client rollback metadata
   ansible.builtin.assert:
     that:
-      - qatu_client_previous_slot_file is not skipped
-      - qatu_client_previous_slot_file.content is defined
-      - not (qatu_client_previous_slot_file.failed | default(false))
-      - (qatu_client_previous_slot_file.content | b64decode | trim | lower) in ['blue', 'green']
-      - qatu_client_previous_release_file is not skipped
       - qatu_client_previous_release_file.content is defined
       - not (qatu_client_previous_release_file.failed | default(false))
-    fail_msg: >-
-      Client rollback needs previous-slot and previous-release.json.
-      The first Blue/Green deploy has nothing to restore yet.
+      - >-
+        (qatu_client_previous_release_file.content | b64decode | from_json).image
+        | default('') | length > 0
+      - >-
+        (qatu_client_previous_release_file.content | b64decode | from_json).image_version
+        | default('') is match('LTS-[0-9]+\\.[0-9]+\\.[0-9]+$')
+    fail_msg: Client rollback needs a valid previous-release.json containing an LTS image.
     quiet: true
   when: qatu_client_rollback_requested
 
-- name: Restore the previous client image and slot
-  when: qatu_client_rollback_requested
-  block:
-    - name: Parse retained previous client release
-      ansible.builtin.set_fact:
-        qatu_client_candidate_slot: blue
-        client_image: >-
-          {{ (qatu_client_previous_release_file.content | b64decode | from_json).image | default('') }}
-        client_image_version: >-
-          {{ (qatu_client_previous_release_file.content | b64decode | from_json).image_version | default('') }}
-  rescue:
-    - name: Mark malformed retained client rollback metadata
-      ansible.builtin.set_fact:
-        qatu_client_candidate_slot: blue
-        client_image: ""
-        client_image_version: ""
-
-- name: Refuse a non-LTS image on the restored client slot
-  ansible.builtin.assert:
-    that:
-      - client_image_version is match("LTS-[0-9]+\\.[0-9]+\\.[0-9]+$")
-      - client_image.split(':')[-1] == client_image_version
-      - qatu_client_candidate_slot in ['blue', 'green']
-    fail_msg: >-
-      Client rollback must restore a different slot from an LTS-X.Y.Z image.
-    quiet: true
-  when: qatu_client_rollback_requested
-
-- name: Name the client slot container
+- name: Detect a legacy Green-active repair deployment
   ansible.builtin.set_fact:
-    client_slot_container_name: "qatu-client-{{ qatu_client_candidate_slot }}"
+    qatu_client_repairing_green: >-
+      {{
+        not qatu_client_rollback_requested
+        and qatu_client_recorded_slot == 'green'
+        and qatu_client_active_release_version == client_image_version
+        and qatu_client_previous_release_file.content is defined
+        and not (qatu_client_previous_release_file.failed | default(false))
+      }}
+    qatu_client_repairing_standby: >-
+      {{
+        not qatu_client_rollback_requested
+        and qatu_client_recorded_slot == 'blue'
+        and qatu_client_active_release_version == client_image_version
+        and qatu_client_green_release.image | default('') | length > 0
+        and (
+          qatu_client_green_release.image | default('')
+          != qatu_client_previous_release_image
+          or qatu_client_green_release.sha | default('')
+          != qatu_client_previous_release_sha
+        )
+      }}
 
-- name: Ensure the client slot directory exists
+- name: Select the client staging slot and image
+  ansible.builtin.set_fact:
+    qatu_client_stage_slot: >-
+      {{
+        'blue' if qatu_client_rollback_requested
+        else ('green' if qatu_client_recorded_slot == 'blue' else 'blue')
+      }}
+    qatu_client_prior_image: >-
+      {{
+        (
+          qatu_client_green_release
+          if qatu_client_repairing_standby
+          else (
+            qatu_client_previous_release_file.content | b64decode | from_json
+          )
+        ).image
+        if qatu_client_repairing_green or qatu_client_repairing_standby
+        else qatu_client_active_release.image | default('')
+      }}
+    qatu_client_prior_image_version: >-
+      {{
+        (
+          qatu_client_green_release
+          if qatu_client_repairing_standby
+          else (
+            qatu_client_previous_release_file.content | b64decode | from_json
+          )
+        ).image_version
+        if qatu_client_repairing_green or qatu_client_repairing_standby
+        else qatu_client_active_release.image_version | default('')
+      }}
+    client_image: >-
+      {{
+        (qatu_client_previous_release_file.content | b64decode | from_json).image
+        if qatu_client_rollback_requested else client_image
+      }}
+    client_image_version: >-
+      {{
+        (qatu_client_previous_release_file.content | b64decode | from_json).image_version
+        if qatu_client_rollback_requested else client_image_version
+      }}
+
+- name: Skip an unchanged healthy client release
+  ansible.builtin.meta: end_host
+  when:
+    - not qatu_client_rollback_requested
+    - qatu_client_recorded_slot == 'blue'
+    - qatu_client_active_release.image_version | default('') == client_image_version
+    - qatu_client_active_release.sha | default('') is match('^sha256:[0-9a-fA-F]{64}$')
+    - not qatu_client_repairing_standby
+    - not (lookup('env', 'DEPLOY_FORCE') | default('false', true) | bool)
+
+- name: Name the client staging container
+  ansible.builtin.set_fact:
+    client_slot_container_name: "qatu-client-{{ qatu_client_stage_slot }}"
+
+- name: Ensure the client staging directory exists
   ansible.builtin.file:
-    path: "{{ qatu_client_config_dir }}-{{ qatu_client_candidate_slot }}"
+    path: "{{ qatu_client_config_dir }}-{{ qatu_client_stage_slot }}"
     state: directory
     owner: root
     group: "{{ qatu_group }}"
     mode: "0750"
 
-- name: Render the client slot compose file
+- name: Render the client staging compose file
   ansible.builtin.template:
     src: docker-compose.yml.j2
-    dest: "{{ qatu_client_config_dir }}-{{ qatu_client_candidate_slot }}/docker-compose.yml"
+    dest: "{{ qatu_client_config_dir }}-{{ qatu_client_stage_slot }}/docker-compose.yml"
     owner: root
     group: "{{ qatu_group }}"
     mode: "0640"
 
-- name: Pull the client slot image
+- name: Pull the client candidate image
   community.docker.docker_image:
     name: "{{ client_image }}"
     source: pull
     state: present
 
-- name: Start the inactive client slot
+- name: Resolve the client candidate image digest
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      set -o pipefail
+      digest="$(docker image inspect --format='{{ '{{range .RepoDigests}}{{println .}}{{end}}' }}' \
+        "{{ client_image }}" | awk -F@ '$2 ~ /^sha256:[[:xdigit:]]{64}$/ {print $2; exit}')"
+      if [ -z "$digest" ]; then
+        digest="$(docker image inspect --format='{{ '{{.Id}}' }}' "{{ client_image }}")"
+      fi
+      printf '%s\n' "$digest"
+    executable: /bin/bash
+  register: qatu_client_image_digest_result
+  changed_when: false
+
+- name: Require a real client image digest
+  ansible.builtin.assert:
+    that:
+      - qatu_client_image_digest_result.stdout | trim is match('^sha256:[0-9a-fA-F]{64}$')
+    fail_msg: Docker did not expose a usable digest or image ID for the client image.
+    quiet: true
+
+- name: Store the resolved client image digest
+  ansible.builtin.set_fact:
+    qatu_client_image_sha: "{{ qatu_client_image_digest_result.stdout | trim }}"
+    qatu_client_candidate_image: "{{ client_image }}"
+    qatu_client_candidate_image_version: "{{ client_image_version }}"
+
+- name: Start the client staging slot
   community.docker.docker_compose_v2:
-    project_src: "{{ qatu_client_config_dir }}-{{ qatu_client_candidate_slot }}"
+    project_src: "{{ qatu_client_config_dir }}-{{ qatu_client_stage_slot }}"
     state: present
     pull: never
     recreate: always
 
-- name: Wait for the inactive client slot
+- name: Wait for the client staging health endpoint
   ansible.builtin.command:
     argv:
       - docker
@@ -275,7 +277,7 @@
   delay: "{{ client_health_delay }}"
   until: qatu_client_slot_health.rc == 0
 
-- name: Read runtime config from the inactive client slot
+- name: Probe client staging runtime configuration
   ansible.builtin.command:
     argv:
       - docker
@@ -298,7 +300,7 @@
   delay: "{{ client_health_delay }}"
   until: qatu_client_slot_config.rc == 0
 
-- name: Assert the inactive client slot is safe to receive traffic
+- name: Assert the client candidate is safe to receive traffic
   ansible.builtin.assert:
     that:
       - "'200' in qatu_client_slot_config.stdout"
@@ -309,92 +311,73 @@
       - "'VITE_SUPABASE_ANON_KEY' in qatu_client_slot_config.stdout"
       - qatu_client_slot_config.stdout is not search('(?i)SERVICE_ROLE|JWT_SECRET|DATABASE_URL|CHANGEME')
     fail_msg: >-
-      The inactive client slot failed /healthz or /config.js. qatu-lb was
-      not reloaded, so production traffic stays on the current slot.
+      The client candidate failed /healthz or /config.js; qatu-lb was not
+      reloaded and production traffic remains on the recorded slot.
     quiet: true
 
-- name: Retain client candidate metadata before the traffic switch
-  ansible.builtin.copy:
-    dest: "{{ qatu_client_state_dir }}/candidate-release.json"
-    owner: root
-    group: "{{ qatu_group }}"
-    mode: "0640"
-    content: |
-      {
-        "slot": "{{ qatu_client_candidate_slot }}",
-        "container": "{{ client_slot_container_name }}",
-        "image": "{{ client_image }}",
-        "image_version": "{{ client_image_version }}",
-        "sha": "{{ lookup('env', 'DEPLOYMENT_SHA') | default('unknown', true) }}"
-      }
-
-- name: Check client active release metadata for rollback/container handling
-  ansible.builtin.stat:
-    path: "{{ qatu_client_state_dir }}/active-release.json"
-  register: qatu_client_rollback_active_release_stat
-  when: qatu_client_rollback_requested | bool
-
-- name: Read client active release metadata for rollback/container handling
-  ansible.builtin.slurp:
-    src: "{{ qatu_client_state_dir }}/active-release.json"
-  register: qatu_client_rollback_active_release_file
-  when:
-    - qatu_client_rollback_requested | bool
-    - qatu_client_rollback_active_release_stat.stat.exists | default(false)
-    - qatu_client_rollback_active_release_stat.stat.isreg | default(false)
-    - qatu_client_rollback_active_release_stat.stat.size | default(0) | int > 0
-  failed_when: false
-
-- name: Parse the client version replaced by rollback
-  ansible.builtin.set_fact:
-    qatu_client_replaced_image: >-
-      {{
-        (
-          qatu_client_rollback_active_release_file.content
-          | b64decode
-          | from_json
-        ).image | default('')
-      }}
-    qatu_client_replaced_image_version: >-
-      {{
-        (
-          qatu_client_rollback_active_release_file.content
-          | b64decode
-          | from_json
-        ).image_version | default('')
-      }}
-  when:
-    - qatu_client_rollback_requested | bool
-    - qatu_client_rollback_active_release_file is not skipped
-    - qatu_client_rollback_active_release_file.content is defined
-    - not (qatu_client_rollback_active_release_file.failed | default(false))
-
-- name: Retain and start the client version replaced by rollback
-  when:
-    - qatu_client_rollback_requested | bool
-    - qatu_client_replaced_image_version | default('') | length > 0
-    - qatu_client_replaced_image_version != client_image_version
+- name: Promote the validated client image to canonical Blue
+  when: qatu_client_stage_slot == 'green'
   block:
-    - name: Set replacement Green client slot facts
+    - name: Set the promoted Blue client facts
       ansible.builtin.set_fact:
-        client_slot_container_name: qatu-client-green
-        client_image: "{{ qatu_client_replaced_image }}"
+        client_slot_container_name: qatu-client-blue
+        qatu_client_candidate_slot: blue
 
-    - name: Write Green rollback release metadata
-      ansible.builtin.copy:
-        dest: "{{ qatu_client_state_dir }}/green-release.json"
+    - name: Ensure the canonical Blue client directory exists
+      ansible.builtin.file:
+        path: "{{ qatu_client_config_dir }}-blue"
+        state: directory
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0750"
+
+    - name: Render the promoted Blue client compose file
+      ansible.builtin.template:
+        src: docker-compose.yml.j2
+        dest: "{{ qatu_client_config_dir }}-blue/docker-compose.yml"
         owner: root
         group: "{{ qatu_group }}"
         mode: "0640"
-        content: |
-          {
-            "slot": "green",
-            "container": "qatu-client-green",
-            "image": "{{ qatu_client_replaced_image }}",
-            "image_version": "{{ qatu_client_replaced_image_version }}"
-          }
+      vars:
+        client_image: "{{ client_image }}"
+        client_slot_container_name: qatu-client-blue
 
-    - name: Ensure replacement client Green directory exists
+    - name: Start the promoted Blue client
+      community.docker.docker_compose_v2:
+        project_src: "{{ qatu_client_config_dir }}-blue"
+        state: present
+        pull: never
+        recreate: always
+
+    - name: Wait for the promoted Blue client
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - qatu-client-blue
+          - wget
+          - -q
+          - -O
+          - /dev/null
+          - "http://127.0.0.1:{{ client_internal_port }}/healthz"
+      register: qatu_client_blue_health
+      changed_when: false
+      retries: "{{ client_health_retries }}"
+      delay: "{{ client_health_delay }}"
+      until: qatu_client_blue_health.rc == 0
+
+- name: Retain the prior active client image on Green
+  when:
+    - qatu_client_recorded_slot in ['blue', 'green']
+    - qatu_client_prior_image | length > 0
+    - qatu_client_prior_image_version != client_image_version
+  block:
+    - name: Set the retained Green client container fact
+      ansible.builtin.set_fact:
+        client_slot_container_name: qatu-client-green
+        client_image: "{{ qatu_client_prior_image }}"
+
+    - name: Ensure the retained Green client directory exists
       ansible.builtin.file:
         path: "{{ qatu_client_config_dir }}-green"
         state: directory
@@ -402,7 +385,7 @@
         group: "{{ qatu_group }}"
         mode: "0750"
 
-    - name: Render replacement client Green compose file
+    - name: Render the retained Green client compose file
       ansible.builtin.template:
         src: docker-compose.yml.j2
         dest: "{{ qatu_client_config_dir }}-green/docker-compose.yml"
@@ -410,23 +393,44 @@
         group: "{{ qatu_group }}"
         mode: "0640"
       vars:
-        client_slot_container_name: qatu-client-green
-        client_image: "{{ qatu_client_replaced_image }}"
+        client_image: "{{ qatu_client_prior_image }}"
 
-    - name: Pull replacement client Green image
+    - name: Pull the retained Green client image
       community.docker.docker_image:
-        name: "{{ qatu_client_replaced_image }}"
+        name: "{{ qatu_client_prior_image }}"
         source: pull
         state: present
 
-    - name: Start replacement client Green container
+    - name: Resolve the retained Green client image digest
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          set -o pipefail
+          digest="$(docker image inspect --format='{{ '{{range .RepoDigests}}{{println .}}{{end}}' }}' \
+            "{{ qatu_client_prior_image }}" | awk -F@ '$2 ~ /^sha256:[[:xdigit:]]{64}$/ {print $2; exit}')"
+          if [ -z "$digest" ]; then
+            digest="$(docker image inspect --format='{{ '{{.Id}}' }}' "{{ qatu_client_prior_image }}")"
+          fi
+          printf '%s\n' "$digest"
+        executable: /bin/bash
+      register: qatu_client_prior_digest_result
+      changed_when: false
+
+    - name: Require a real retained Green client digest
+      ansible.builtin.assert:
+        that:
+          - qatu_client_prior_digest_result.stdout | trim is match('^sha256:[0-9a-fA-F]{64}$')
+        fail_msg: Docker did not expose a usable digest for the retained client image.
+        quiet: true
+
+    - name: Start the retained Green client
       community.docker.docker_compose_v2:
         project_src: "{{ qatu_client_config_dir }}-green"
         state: present
         pull: never
         recreate: always
 
-    - name: Wait for replacement client Green health
+    - name: Wait for the retained Green client
       ansible.builtin.command:
         argv:
           - docker
@@ -437,45 +441,64 @@
           - -O
           - /dev/null
           - "http://127.0.0.1:{{ client_internal_port }}/healthz"
+      register: qatu_client_green_health
       changed_when: false
       retries: "{{ client_health_retries }}"
       delay: "{{ client_health_delay }}"
+      until: qatu_client_green_health.rc == 0
 
-- name: Remove a duplicate forced client candidate with the active version
-  when:
-    - not (qatu_client_rollback_requested | bool)
-    - qatu_client_active_release_file is not skipped
-    - qatu_client_active_release_file.content is defined
-    - not (qatu_client_active_release_file.failed | default(false))
-    - qatu_client_active_release_version | default('') == client_image_version
-  block:
-    - name: Remove duplicate client candidate container
-      community.docker.docker_container:
-        name: "{{ client_slot_container_name }}"
-        state: absent
-      failed_when: false
+    - name: Record the retained Green client release
+      ansible.builtin.copy:
+        dest: "{{ qatu_client_state_dir }}/green-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: |
+          {
+            "slot": "green",
+            "container": "qatu-client-green",
+            "image": "{{ qatu_client_prior_image }}",
+            "image_version": "{{ qatu_client_prior_image_version }}",
+            "sha": "{{ qatu_client_prior_digest_result.stdout | trim }}"
+          }
 
-    - name: Clear duplicate client Green release state
-      ansible.builtin.file:
-        path: "{{ qatu_client_state_dir }}/green-release.json"
-        state: absent
-      when: qatu_client_candidate_slot == 'green'
-
-    - name: End forced unchanged client deployment
-      ansible.builtin.meta: end_host
-
-- name: Point the next LB render at the validated client slot
+- name: Set final client release metadata facts
   ansible.builtin.set_fact:
-    qatu_client_active_container_name: "{{ client_slot_container_name }}"
+    client_image: "{{ qatu_client_candidate_image }}"
+    client_image_version: "{{ qatu_client_candidate_image_version }}"
+    qatu_client_candidate_slot: blue
+    client_slot_container_name: qatu-client-blue
+    qatu_client_active_container_name: qatu-client-blue
     qatu_client_switch_requested: true
+    qatu_client_previous_release_override: >-
+      {{
+        {
+          'slot': 'green',
+          'container': 'qatu-client-green',
+          'image': qatu_client_prior_image,
+          'image_version': qatu_client_prior_image_version
+        }
+        if (
+          qatu_client_repairing_green or qatu_client_repairing_standby
+        ) else {}
+      }}
 
-- name: Report that client traffic is still on the previous slot
-  ansible.builtin.debug:
-    msg:
-      - "Client slot {{ qatu_client_candidate_slot }} passed /healthz and /config.js."
-      - "qatu-lb still serves {{ qatu_client_recorded_slot }} until nginx reload succeeds."
+- name: Record the client candidate release with its resolved digest
+  ansible.builtin.copy:
+    dest: "{{ qatu_client_state_dir }}/candidate-release.json"
+    owner: root
+    group: "{{ qatu_group }}"
+    mode: "0640"
+    content: |
+      {
+        "slot": "blue",
+        "container": "qatu-client-blue",
+        "image": "{{ client_image }}",
+        "image_version": "{{ client_image_version }}",
+        "sha": "{{ qatu_client_image_sha }}"
+      }
 
-- name: Switch qatu-lb to the validated client slot
+- name: Switch qatu-lb to canonical Blue and commit client state
   ansible.builtin.include_role:
     name: reverse-proxy
   vars:

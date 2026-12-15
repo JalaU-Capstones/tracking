@@ -1093,6 +1093,30 @@ bash -c 'source scripts/load-env.sh && ansible-playbook -i inventories/dev/hosts
 └── .docs/                             # (future)
 ```
 
+## CI/CD variable audit
+
+This table covers the variables consumed by `.github/workflows/cd.yml`,
+`.github/workflows/prod-rollback.yml`, `.gitlab-ci.yml`, `scripts/`, and the
+production Ansible roles. Values are examples or formats only; secrets must be
+supplied through the CI provider or local protected files.
+
+| Name | Type | Used by | Purpose / expected format |
+| --- | --- | --- | --- |
+| `PROD_TARGET_HOST_IP`, `PROD_TARGET_SSH_USER`, `PROD_BASTION_HOST`, `PROD_BASTION_USER`, `PROD_PUBLIC_HOSTNAME` | Plain variables | GitHub deploy/rollback workflows | Production target, bastion, account, and public hostname. |
+| `PROD_FRONTEND_URL`, `PROD_API_URL`, `PROD_CORS_ALLOWED_ORIGINS` | Plain variables | GitHub deploy/rollback workflows | Complete URL and comma-separated CORS allowlist values. |
+| `PROD_VAULT_PASSWORD`, `PROD_VAULT_YML`, `PROD_TARGET_SSH_KEY`, `PROD_BASTION_SSH_KEY` | Secrets | GitHub deploy/rollback workflows | Vault and PEM/OpenSSH material; never log or commit. |
+| `ROLLBACK_CONFIRM`, `ROLLBACK_OPERATOR`, `ROLLBACK_REASON`, `TARGET_LTS_VERSION` | Runtime inputs | GitLab/API rollback | Confirmation is `ROLLBACK`; operator/reason are audit text; target is optional `LTS-X.Y.Z`. |
+| `CONFIRM_ROLLBACK`, `operator`, `reason` | Workflow inputs | GitHub rollback | Manual confirmation and rollback audit fields. |
+| `DEPLOY_FORCE` | Plain variable | Deploy workflows and roles | `true` only for an intentional same-version cutover; default `false`. |
+| `DEPLOYMENT_SHA` | Plain provenance variable | Deploy scripts/roles | Optional CI commit SHA; state files use the resolved image digest and never `unknown`. |
+| `API_IMAGE`, `API_IMAGE_VERSION`, `CLIENT_IMAGE`, `CLIENT_IMAGE_VERSION` | Plain local variables | `.env` and playbooks | Explicit candidates; versions must be `LTS-X.Y.Z`. |
+| `ANSIBLE_CONFIG`, `ANSIBLE_COLLECTIONS_PATH`, `USER_KEY_PATH`, `VAULT_PASS_FILE` | Plain local/CI variables | CI and operator scripts | Ansible paths, SSH key path, and vault password-file path. |
+
+GitHub repository variables and the four production secrets required by the
+tracking workflows are configured in repository settings. GitLab intentionally
+does not persist rollback confirmation or operator input; those remain manual
+protected job inputs so a stored value cannot silently authorize a rollback.
+
 ## References
 
 - ADR-025: Cloud Deployment with Ansible

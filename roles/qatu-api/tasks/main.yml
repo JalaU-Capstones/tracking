@@ -376,6 +376,42 @@
         - qatu_api_duplicate_active_release_stat.stat.size | default(0) | int > 0
       failed_when: false
 
+    - name: Read retained Green API release
+      ansible.builtin.slurp:
+        src: "{{ qatu_api_state_dir }}/green-release.json"
+      register: qatu_api_green_release_file
+      failed_when: false
+
+    - name: Parse retained Green API release
+      ansible.builtin.set_fact:
+        qatu_api_green_release: >-
+          {{
+            (qatu_api_green_release_file.content | b64decode | from_json)
+            if (
+              qatu_api_green_release_file.content is defined
+              and not (qatu_api_green_release_file.failed | default(false))
+            ) else {}
+          }}
+      failed_when: false
+
+    - name: Read retained API previous release
+      ansible.builtin.slurp:
+        src: "{{ qatu_api_state_dir }}/previous-release.json"
+      register: qatu_api_previous_release_file
+      failed_when: false
+
+    - name: Parse retained API previous release
+      ansible.builtin.set_fact:
+        qatu_api_previous_release: >-
+          {{
+            (qatu_api_previous_release_file.content | b64decode | from_json)
+            if (
+              qatu_api_previous_release_file.content is defined
+              and not (qatu_api_previous_release_file.failed | default(false))
+            ) else {}
+          }}
+      failed_when: false
+
     - name: Parse active API release metadata safely
       when:
         - not (qatu_api_rollback_requested | default(false) | bool)
@@ -394,10 +430,55 @@
                 ).image_version
                 | default('', true)
               }}
+            qatu_api_active_release_sha: >-
+              {{
+                (
+                  qatu_api_duplicate_active_release_file.content
+                  | b64decode
+                  | from_json
+                ).sha
+                | default('', true)
+              }}
       rescue:
         - name: Mark malformed active API release metadata
           ansible.builtin.set_fact:
             qatu_api_active_release_version: ""
+
+    - name: Detect a same-version API standby repair
+      ansible.builtin.set_fact:
+        qatu_api_repairing_standby: >-
+          {{
+            not (qatu_api_rollback_requested | default(false) | bool)
+            and qatu_api_active_slot == 'blue'
+            and qatu_api_active_release_version | default('') == api_image_version
+            and qatu_api_green_release.image | default('') | length > 0
+            and (
+              qatu_api_green_release.image | default('')
+              != qatu_api_previous_release.image | default('')
+              or qatu_api_green_release.sha | default('')
+              != qatu_api_previous_release.sha | default('')
+              or qatu_api_previous_release.slot | default('') != 'green'
+              or qatu_api_previous_release.container | default('') != 'qatu-api-green'
+            )
+          }}
+        qatu_api_previous_release_override: >-
+          {{
+            qatu_api_green_release
+            if (
+              not (qatu_api_rollback_requested | default(false) | bool)
+              and qatu_api_active_slot == 'blue'
+              and qatu_api_active_release_version | default('') == api_image_version
+              and qatu_api_green_release.image | default('') | length > 0
+              and (
+                qatu_api_green_release.image | default('')
+                != qatu_api_previous_release.image | default('')
+                or qatu_api_green_release.sha | default('')
+                != qatu_api_previous_release.sha | default('')
+                or qatu_api_previous_release.slot | default('') != 'green'
+                or qatu_api_previous_release.container | default('') != 'qatu-api-green'
+              )
+            ) else {}
+          }}
 
     - name: Short-circuit a redundant API candidate unless forced
       ansible.builtin.debug:
@@ -412,6 +493,8 @@
         - qatu_api_duplicate_active_release_file.content is defined
         - not (qatu_api_duplicate_active_release_file.failed | default(false))
         - qatu_api_active_release_version | default('') == api_image_version
+        - qatu_api_active_release_sha | default('') is match('^sha256:[0-9a-fA-F]{64}$')
+        - not qatu_api_repairing_standby
         - not (lookup('env', 'DEPLOY_FORCE') | default('false', true) | bool)
 
     - name: End an unchanged API deployment without staging or cutover
@@ -423,6 +506,8 @@
         - qatu_api_duplicate_active_release_file.content is defined
         - not (qatu_api_duplicate_active_release_file.failed | default(false))
         - qatu_api_active_release_version | default('') == api_image_version
+        - qatu_api_active_release_sha | default('') is match('^sha256:[0-9a-fA-F]{64}$')
+        - not qatu_api_repairing_standby
         - not (lookup('env', 'DEPLOY_FORCE') | default('false', true) | bool)
 
     - name: Select deployment candidate and prior slot
@@ -574,6 +659,32 @@
         source: pull
         state: present
 
+    - name: Resolve the candidate API image digest
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          set -o pipefail
+          digest="$(docker image inspect --format='{{ '{{range .RepoDigests}}{{println .}}{{end}}' }}' \
+            "{{ api_image }}" | awk -F@ '$2 ~ /^sha256:[[:xdigit:]]{64}$/ {print $2; exit}')"
+          if [ -z "$digest" ]; then
+            digest="$(docker image inspect --format='{{ '{{.Id}}' }}' "{{ api_image }}")"
+          fi
+          printf '%s\n' "$digest"
+        executable: /bin/bash
+      register: qatu_api_image_digest_result
+      changed_when: false
+
+    - name: Require a real candidate API image digest
+      ansible.builtin.assert:
+        that:
+          - qatu_api_image_digest_result.stdout | trim is match('^sha256:[0-9a-fA-F]{64}$')
+        fail_msg: Docker did not expose a usable digest or image ID for the API image.
+        quiet: true
+
+    - name: Store the resolved candidate API image digest
+      ansible.builtin.set_fact:
+        qatu_api_image_sha: "{{ qatu_api_image_digest_result.stdout | trim }}"
+
     - name: Start candidate API slot
       community.docker.docker_compose_v2:
         project_src: "{{ qatu_api_config_dir }}-{{ qatu_api_candidate_slot }}"
@@ -646,7 +757,7 @@
             "container": "qatu-api-{{ qatu_api_candidate_slot }}",
             "image": "{{ api_image }}",
             "image_version": "{{ api_image_version }}",
-            "sha": "{{ lookup('env', 'DEPLOYMENT_SHA') | default('unknown', true) }}"
+            "sha": "{{ qatu_api_image_sha }}"
           }
 
     - name: Set active container fact for LB
@@ -788,7 +899,7 @@
             "container": "qatu-api-blue",
             "image": "{{ api_image }}",
             "image_version": "{{ api_image_version }}",
-            "sha": "{{ lookup('env', 'DEPLOYMENT_SHA') | default('unknown', true) }}"
+            "sha": "{{ qatu_api_image_sha }}"
           }
       when: qatu_api_candidate_slot == 'green'
 
@@ -864,24 +975,6 @@
             qatu_api_replaced_image: ""
             qatu_api_replaced_image_version: ""
 
-    - name: Retain the replaced API version as Green rollback state
-      ansible.builtin.copy:
-        dest: "{{ qatu_api_state_dir }}/green-release.json"
-        owner: root
-        group: "{{ qatu_group }}"
-        mode: "0640"
-        content: |
-          {
-            "slot": "green",
-            "container": "qatu-api-green",
-            "image": "{{ qatu_api_replaced_image | default('') }}",
-            "image_version": "{{ qatu_api_replaced_image_version | default('') }}"
-          }
-      when:
-        - qatu_api_rollback_requested | default(false) | bool
-        - qatu_api_replaced_image_version | default('') | length > 0
-        - qatu_api_replaced_image_version != api_image_version
-
     - name: Start Green with the API version replaced by rollback
       when:
         - qatu_api_rollback_requested | default(false) | bool
@@ -933,12 +1026,74 @@
             source: pull
             state: present
 
+        - name: Resolve the replaced Green API image digest
+          ansible.builtin.shell:
+            cmd: |
+              set -eu
+              set -o pipefail
+              digest="$(docker image inspect --format='{{ '{{range .RepoDigests}}{{println .}}{{end}}' }}' \
+                "{{ qatu_api_replaced_image }}" | awk -F@ '$2 ~ /^sha256:[[:xdigit:]]{64}$/ {print $2; exit}')"
+              if [ -z "$digest" ]; then
+                digest="$(docker image inspect --format='{{ '{{.Id}}' }}' "{{ qatu_api_replaced_image }}")"
+              fi
+              printf '%s\n' "$digest"
+            executable: /bin/bash
+          register: qatu_api_replaced_image_digest_result
+          changed_when: false
+
+        - name: Require a real replaced Green API image digest
+          ansible.builtin.assert:
+            that:
+              - qatu_api_replaced_image_digest_result.stdout | trim is match('^sha256:[0-9a-fA-F]{64}$')
+            fail_msg: Docker did not expose a usable digest for the replaced Green API image.
+            quiet: true
+
         - name: Start replacement Green API container
           community.docker.docker_compose_v2:
             project_src: "{{ qatu_api_config_dir }}-green"
             state: present
             pull: never
             recreate: always
+
+    - name: Record the replaced API version as Green rollback state
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir }}/green-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: |
+          {
+            "slot": "green",
+            "container": "qatu-api-green",
+            "image": "{{ qatu_api_replaced_image | default('') }}",
+            "image_version": "{{ qatu_api_replaced_image_version | default('') }}",
+            "sha": "{{ qatu_api_replaced_image_digest_result.stdout | trim }}"
+          }
+      when:
+        - qatu_api_rollback_requested | default(false) | bool
+        - qatu_api_replaced_image_version | default('') | length > 0
+        - qatu_api_replaced_image_version != api_image_version
+
+    - name: Record the replaced API release as the rollback target
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir }}/previous-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: >-
+          {{
+            {
+              'slot': 'green',
+              'container': 'qatu-api-green',
+              'image': qatu_api_replaced_image,
+              'image_version': qatu_api_replaced_image_version,
+              'sha': qatu_api_replaced_image_digest_result.stdout | trim
+            } | to_nice_json
+          }}
+      when:
+        - qatu_api_rollback_requested | default(false) | bool
+        - qatu_api_replaced_image_version | default('') | length > 0
+        - qatu_api_replaced_image_version != api_image_version
 
 
     - name: Retain the prior API version on Green after migration
@@ -950,6 +1105,7 @@
         - not (qatu_api_duplicate_active_release_file.failed | default(false))
       block:
         - name: Parse prior API release for Green retention
+          when: not (qatu_api_repairing_standby | default(false) | bool)
           block:
             - name: Decode prior API release metadata
               ansible.builtin.set_fact:
@@ -965,6 +1121,11 @@
                 qatu_api_prior_green_release:
                   image: ""
                   image_version: ""
+
+        - name: Use the retained Green API release for standby repair
+          ansible.builtin.set_fact:
+            qatu_api_prior_green_release: "{{ qatu_api_green_release }}"
+          when: qatu_api_repairing_standby | default(false) | bool
 
         - name: Recreate Green with the prior API version
           when:
@@ -996,6 +1157,30 @@
                 source: pull
                 state: present
 
+            - name: Resolve the prior Green API image digest
+              ansible.builtin.shell:
+                cmd: |
+                  set -eu
+                  set -o pipefail
+                  digest="$(docker image inspect --format='{{ '{{range .RepoDigests}}{{println .}}{{end}}' }}' \
+                    "{{ qatu_api_prior_green_release.image }}" |
+                    awk -F@ '$2 ~ /^sha256:[[:xdigit:]]{64}$/ {print $2; exit}')"
+                  if [ -z "$digest" ]; then
+                    image="{{ qatu_api_prior_green_release.image }}"
+                    digest="$(docker image inspect --format='{{ '{{.Id}}' }}' "$image")"
+                  fi
+                  printf '%s\n' "$digest"
+                executable: /bin/bash
+              register: qatu_api_prior_green_digest_result
+              changed_when: false
+
+            - name: Require a real prior Green API image digest
+              ansible.builtin.assert:
+                that:
+                  - qatu_api_prior_green_digest_result.stdout | trim is match('^sha256:[0-9a-fA-F]{64}$')
+                fail_msg: Docker did not expose a usable digest for the prior Green API image.
+                quiet: true
+
             - name: Start retained prior Green API container
               community.docker.docker_compose_v2:
                 project_src: "{{ qatu_api_config_dir }}-green"
@@ -1014,7 +1199,8 @@
                     "slot": "green",
                     "container": "qatu-api-green",
                     "image": "{{ qatu_api_prior_green_release.image }}",
-                    "image_version": "{{ qatu_api_prior_green_release.image_version }}"
+                    "image_version": "{{ qatu_api_prior_green_release.image_version }}",
+                    "sha": "{{ qatu_api_prior_green_digest_result.stdout | trim }}"
                   }
 
     - name: Remove temporary Green staging container when versions match

@@ -344,29 +344,63 @@
   tags: [reverse-proxy, switch]
 
 - name: Retain previous release after successful LB switch
-  ansible.builtin.copy:
-    dest: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/previous-release.json"
-    owner: root
-    group: "{{ qatu_group }}"
-    mode: "0640"
-    content: >-
-      {{
-        qatu_api_active_release_file.content | b64decode
-        if (
-          qatu_api_active_release_file is not skipped
-          and qatu_api_active_release_file.content is defined
-          and not (qatu_api_active_release_file.failed | default(false))
-        )
-        else '{}\n'
-      }}
   when:
     - qatu_lb_commit_api | default(true) | bool
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
     - qatu_api_previous_active_slot | default('none') != 'none'
     - not (qatu_api_commit_final_blue | default(false) | bool)
+    - qatu_api_active_release_file.content is defined
+    - not (qatu_api_active_release_file.failed | default(false))
   tags: [reverse-proxy, switch]
+  block:
+    - name: Resolve the prior API image digest for rollback metadata
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          set -o pipefail
+          image="{{
+            (
+              qatu_api_previous_release_override
+              if (qatu_api_previous_release_override | default({}) | length > 0)
+              else (qatu_api_active_release_file.content | b64decode | from_json)
+            ).image
+          }}"
+          digest="$(docker image inspect --format='{{ '{{range .RepoDigests}}{{println .}}{{end}}' }}' \
+            "$image" | awk -F@ '$2 ~ /^sha256:[[:xdigit:]]{64}$/ {print $2; exit}')"
+          if [ -z "$digest" ]; then
+            digest="$(docker image inspect --format='{{ '{{.Id}}' }}' "$image")"
+          fi
+          printf '%s\n' "$digest"
+        executable: /bin/bash
+      register: qatu_api_previous_release_digest_result
+      changed_when: false
 
+    - name: Require a real prior API image digest
+      ansible.builtin.assert:
+        that:
+          - qatu_api_previous_release_digest_result.stdout | trim is match('^sha256:[0-9a-fA-F]{64}$')
+        fail_msg: Docker did not expose a usable digest for the prior API release.
+        quiet: true
+
+    - name: Write the prior API release with its resolved digest
+      ansible.builtin.copy:
+        dest: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/previous-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: >-
+          {{
+            (
+              qatu_api_previous_release_override
+              if (qatu_api_previous_release_override | default({}) | length > 0)
+              else (qatu_api_active_release_file.content | b64decode | from_json)
+            ) | combine({
+              'slot': 'green',
+              'container': 'qatu-api-green',
+              'sha': qatu_api_previous_release_digest_result.stdout | trim
+            }) | to_nice_json
+          }}
 - name: Record active slot after successful LB switch
   ansible.builtin.copy:
     dest: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/active-slot"
@@ -412,33 +446,106 @@
   when: qatu_client_switch_requested | default(false) | bool
   tags: [reverse-proxy, switch]
 
+- name: Read the client release that was active before this switch
+  ansible.builtin.slurp:
+    src: "{{ qatu_client_state_dir | default(qatu_base_dir ~ '/client/blue-green-state') }}/active-release.json"
+  register: qatu_client_previous_release_file
+  when:
+    - qatu_client_switch_requested | default(false) | bool
+    - qatu_client_previous_release_stat.stat.exists | default(false)
+    - qatu_client_previous_release_stat.stat.isreg | default(false)
+    - qatu_client_previous_release_stat.stat.size | default(0) | int > 0
+  failed_when: false
+  tags: [reverse-proxy, switch]
+
 - name: Retain the previous client slot after the LB reload
   ansible.builtin.copy:
     dest: "{{ qatu_client_state_dir }}/previous-slot"
     owner: root
     group: "{{ qatu_group }}"
     mode: "0640"
-    content: "{{ qatu_client_recorded_slot }}\n"
+    content: "green\n"
   when:
     - qatu_client_switch_requested | default(false) | bool
     - qatu_client_recorded_slot | default('none') in ['blue', 'green']
   tags: [reverse-proxy, switch]
 
-- name: Retain the previous client release after the LB reload
+- name: Record canonical API rollback slot after Blue promotion
   ansible.builtin.copy:
-    src: "{{ qatu_client_state_dir }}/active-release.json"
-    dest: "{{ qatu_client_state_dir }}/previous-release.json"
-    remote_src: true
+    dest: "{{ qatu_api_state_dir | default('/opt/qatu/api/blue-green-state') }}/previous-slot"
     owner: root
     group: "{{ qatu_group }}"
     mode: "0640"
+    content: "green\n"
+  when:
+    - qatu_lb_commit_api | default(true) | bool
+    - qatu_api_blue_green_enabled | default(false) | bool
+    - qatu_api_commit_final_blue | default(false) | bool
+    - qatu_api_active_container_name | default('') == 'qatu-api-blue'
+    - qatu_api_previous_active_slot | default('none') != 'none'
+  tags: [reverse-proxy, switch]
+
+- name: Retain the previous client release after the LB reload
   when:
     - qatu_client_switch_requested | default(false) | bool
     - qatu_client_previous_release_stat.stat.exists | default(false)
     - qatu_client_previous_release_stat.stat.isreg | default(false)
     - qatu_client_previous_release_stat.stat.size | default(0) | int > 0
+    - qatu_client_previous_release_file.content is defined
+    - not (qatu_client_previous_release_file.failed | default(false))
   tags: [reverse-proxy, switch]
+  block:
+    - name: Resolve the prior client image digest for rollback metadata
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          set -o pipefail
+          image="{{
+            (
+              qatu_client_previous_release_override
+              if (qatu_client_previous_release_override | default({}) | length > 0)
+              else {}
+            ).image | default('')
+          }}"
+          if [ -z "$image" ]; then
+            image="$(docker inspect --format='{{ '{{.Config.Image}}' }}' \
+              qatu-client-{{ qatu_client_recorded_slot }})"
+          fi
+          digest="$(docker image inspect --format='{{ '{{range .RepoDigests}}{{println .}}{{end}}' }}' \
+            "$image" | awk -F@ '$2 ~ /^sha256:[[:xdigit:]]{64}$/ {print $2; exit}')"
+          if [ -z "$digest" ]; then
+            digest="$(docker image inspect --format='{{ '{{.Id}}' }}' "$image")"
+          fi
+          printf '%s\n' "$digest"
+        executable: /bin/bash
+      register: qatu_client_previous_release_digest_result
+      changed_when: false
 
+    - name: Require a real prior client image digest
+      ansible.builtin.assert:
+        that:
+          - qatu_client_previous_release_digest_result.stdout | trim is match('^sha256:[0-9a-fA-F]{64}$')
+        fail_msg: Docker did not expose a usable digest for the prior client release.
+        quiet: true
+
+    - name: Write the prior client release with its resolved digest
+      ansible.builtin.copy:
+        dest: "{{ qatu_client_state_dir }}/previous-release.json"
+        owner: root
+        group: "{{ qatu_group }}"
+        mode: "0640"
+        content: >-
+          {{
+            (
+              qatu_client_previous_release_override
+              if (qatu_client_previous_release_override | default({}) | length > 0)
+              else (qatu_client_previous_release_file.content | b64decode | from_json)
+            ) | combine({
+              'slot': 'green',
+              'container': 'qatu-client-green',
+              'sha': qatu_client_previous_release_digest_result.stdout | trim
+            }) | to_nice_json
+          }}
 - name: Record the active client slot after the LB reload
   ansible.builtin.copy:
     dest: "{{ qatu_client_state_dir }}/active-slot"
