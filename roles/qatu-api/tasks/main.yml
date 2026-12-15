@@ -827,8 +827,22 @@
       block:
         - name: Read replaced API release metadata
           ansible.builtin.set_fact:
-            qatu_api_replaced_image: "{{ (qatu_api_rollback_active_release_file.content | b64decode | from_json).image | default('') }}"
-            qatu_api_replaced_image_version: "{{ (qatu_api_rollback_active_release_file.content | b64decode | from_json).image_version | default('') }}"
+            qatu_api_replaced_image: >-
+              {{
+                (
+                  qatu_api_rollback_active_release_file.content
+                  | b64decode
+                  | from_json
+                ).image | default('')
+              }}
+            qatu_api_replaced_image_version: >-
+              {{
+                (
+                  qatu_api_rollback_active_release_file.content
+                  | b64decode
+                  | from_json
+                ).image_version | default('')
+              }}
       rescue:
         - name: Use empty replaced API metadata for malformed state
           ansible.builtin.set_fact:
@@ -924,7 +938,12 @@
           block:
             - name: Decode prior API release metadata
               ansible.builtin.set_fact:
-                qatu_api_prior_green_release: "{{ qatu_api_duplicate_active_release_file.content | b64decode | from_json }}"
+                qatu_api_prior_green_release: >-
+                  {{
+                    qatu_api_duplicate_active_release_file.content
+                    | b64decode
+                    | from_json
+                  }}
           rescue:
             - name: Mark malformed prior API release metadata
               ansible.builtin.set_fact:

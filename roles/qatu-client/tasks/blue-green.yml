@@ -346,8 +346,22 @@
 
 - name: Parse the client version replaced by rollback
   ansible.builtin.set_fact:
-    qatu_client_replaced_image: "{{ (qatu_client_rollback_active_release_file.content | b64decode | from_json).image | default('') }}"
-    qatu_client_replaced_image_version: "{{ (qatu_client_rollback_active_release_file.content | b64decode | from_json).image_version | default('') }}"
+    qatu_client_replaced_image: >-
+      {{
+        (
+          qatu_client_rollback_active_release_file.content
+          | b64decode
+          | from_json
+        ).image | default('')
+      }}
+    qatu_client_replaced_image_version: >-
+      {{
+        (
+          qatu_client_rollback_active_release_file.content
+          | b64decode
+          | from_json
+        ).image_version | default('')
+      }}
   when:
     - qatu_client_rollback_requested | bool
     - qatu_client_rollback_active_release_file is not skipped
