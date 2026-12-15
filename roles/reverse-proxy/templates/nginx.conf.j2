@@ -29,7 +29,9 @@ http {
         # the environment inventory; leaving it in place
         # preserves that fallback toggle.
         location /v1/ {
-            set $api_upstream "http://{{ qatu_api_active_container_name | default(api_container_name) }}:{{ api_internal_port }}";
+            set $api_upstream "http://{{
+                qatu_api_active_container_name | default(api_container_name)
+            }}:{{ api_internal_port }}";
             proxy_pass $api_upstream$request_uri;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
@@ -40,15 +42,25 @@ http {
 {% if reverse_proxy_cors_enabled | default(false) %}
 
             # Dynamic CORS headers when reverse proxy CORS is enabled
-            add_header 'Access-Control-Allow-Origin' '{{ cors_allowed_origins | default(frontend_url | default("*")) }}' always;
-            add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, PATCH, DELETE, OPTIONS' always;
-            add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type, Accept, Origin, X-Requested-With' always;
+            add_header 'Access-Control-Allow-Origin'
+                '{{ cors_allowed_origins | default(
+                    frontend_url | default("*")
+                ) }}' always;
+            add_header 'Access-Control-Allow-Methods'
+                'GET, POST, PUT, PATCH, DELETE, OPTIONS' always;
+            add_header 'Access-Control-Allow-Headers'
+                'Authorization, Content-Type, Accept, Origin, X-Requested-With' always;
             add_header 'Access-Control-Allow-Credentials' 'true' always;
 
             if ($request_method = 'OPTIONS') {
-                add_header 'Access-Control-Allow-Origin' '{{ cors_allowed_origins | default(frontend_url | default("*")) }}' always;
-                add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, PATCH, DELETE, OPTIONS' always;
-                add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type, Accept, Origin, X-Requested-With' always;
+                add_header 'Access-Control-Allow-Origin'
+                    '{{ cors_allowed_origins | default(
+                        frontend_url | default("*")
+                    ) }}' always;
+                add_header 'Access-Control-Allow-Methods'
+                    'GET, POST, PUT, PATCH, DELETE, OPTIONS' always;
+                add_header 'Access-Control-Allow-Headers'
+                    'Authorization, Content-Type, Accept, Origin, X-Requested-With' always;
                 add_header 'Access-Control-Allow-Credentials' 'true' always;
                 add_header 'Access-Control-Max-Age' 1728000;
                 add_header 'Content-Type' 'text/plain charset=UTF-8';
@@ -59,7 +71,9 @@ http {
         }
 
         location / {
-{% if qatu_client_candidate_slot | default('') in ['blue', 'green'] %}
+{% if not (qatu_client_blue_green_enabled | default(false) | bool) %}
+            set $client_upstream "http://{{ client_container_name }}:{{ client_internal_port }}";
+{% elif qatu_client_candidate_slot | default('') in ['blue', 'green'] %}
             set $client_upstream "http://qatu-client-{{ qatu_client_candidate_slot }}:{{ client_internal_port }}";
 {% elif qatu_client_active_container_name | default('') is match('^qatu-client-(blue|green)$') %}
             set $client_upstream "http://{{ qatu_client_active_container_name }}:{{ client_internal_port }}";
