@@ -1113,9 +1113,11 @@ supplied through the CI provider or local protected files.
 | `ANSIBLE_CONFIG`, `ANSIBLE_COLLECTIONS_PATH`, `USER_KEY_PATH`, `VAULT_PASS_FILE` | Plain local/CI variables | CI and operator scripts | Ansible paths, SSH key path, and vault password-file path. |
 
 GitHub repository variables and the four production secrets required by the
-tracking workflows are configured in repository settings. GitLab intentionally
-does not persist rollback confirmation or operator input; those remain manual
-protected job inputs so a stored value cannot silently authorize a rollback.
+tracking workflows are configured in repository settings. GitLab production
+connection/file variables are configured as protected variables as well. GitLab
+intentionally does not persist rollback confirmation or operator input; those
+remain manual protected job inputs so a stored value cannot silently authorize
+a rollback.
 
 ## References
 
