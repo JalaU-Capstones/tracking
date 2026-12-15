@@ -360,6 +360,11 @@
     - qatu_client_replaced_image_version | default('') | length > 0
     - qatu_client_replaced_image_version != client_image_version
   block:
+    - name: Set replacement Green client slot facts
+      ansible.builtin.set_fact:
+        client_slot_container_name: qatu-client-green
+        client_image: "{{ qatu_client_replaced_image }}"
+
     - name: Write Green rollback release metadata
       ansible.builtin.copy:
         dest: "{{ qatu_client_state_dir }}/green-release.json"
