@@ -971,6 +971,12 @@
             - qatu_api_prior_green_release.image_version | default('') | length > 0
             - qatu_api_prior_green_release.image_version != api_image_version
           block:
+            - name: Set prior Green API slot facts
+              ansible.builtin.set_fact:
+                api_slot_container_name: qatu-api-green
+                api_slot_host_port: 5001
+                api_image: "{{ qatu_api_prior_green_release.image }}"
+
             - name: Render prior Green API compose file
               ansible.builtin.template:
                 src: docker-compose.yml.j2
