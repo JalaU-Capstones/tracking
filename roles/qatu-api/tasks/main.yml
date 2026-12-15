@@ -859,6 +859,12 @@
         - qatu_api_replaced_image_version | default('') | length > 0
         - qatu_api_replaced_image_version != api_image_version
       block:
+        - name: Set replacement Green API slot facts
+          ansible.builtin.set_fact:
+            api_slot_container_name: qatu-api-green
+            api_slot_host_port: 5001
+            api_image: "{{ qatu_api_replaced_image }}"
+
         - name: Ensure the replacement Green compose directory exists
           ansible.builtin.file:
             path: "{{ qatu_api_config_dir }}-green"
