@@ -72,12 +72,15 @@ fi
 
 WORK="$(mktemp -d)"
 cleanup() {
+  for sock in "$WORK/.ssh"/cm-* "$WORK/.ssh/cp"/*; do
+    [ -S "$sock" ] && ssh -S "$sock" -O exit dummy >/dev/null 2>&1 || true
+  done
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 umask 077
 
-install -d -m 700 "$WORK/.ssh"
+install -d -m 700 "$WORK/.ssh" "$WORK/.ssh/cp"
 write_secret "$WORK/.ssh/qatu-bastion" "$PROD_BASTION_SSH_KEY"
 write_secret "$WORK/.ssh/qatu-target" "$PROD_TARGET_SSH_KEY"
 cat >"$WORK/.ssh/config" <<EOF
@@ -86,9 +89,23 @@ Host $PROD_BASTION_HOST
   IdentityFile $WORK/.ssh/qatu-bastion
   IdentitiesOnly yes
   StrictHostKeyChecking accept-new
+  ControlMaster auto
+  ControlPersist 120s
+  ControlPath $WORK/.ssh/cm-%C
+  ServerAliveInterval 30
+  ServerAliveCountMax 6
+  TCPKeepAlive yes
+  ConnectTimeout 30
+
+Host *
+  ServerAliveInterval 30
+  ServerAliveCountMax 6
+  TCPKeepAlive yes
+  ConnectTimeout 30
 EOF
 chmod 600 "$WORK/.ssh/config"
-export ANSIBLE_SSH_ARGS="-F $WORK/.ssh/config"
+export ANSIBLE_SSH_CONTROL_PATH_DIR="$WORK/.ssh/cp"
+export ANSIBLE_SSH_ARGS="-F $WORK/.ssh/config -C -o ControlMaster=auto -o ControlPersist=120s"
 
 write_secret "inventories/prod/group_vars/all/vault.yml" "$PROD_VAULT_YML"
 if [ -f "$PROD_VAULT_PASSWORD" ]; then
@@ -109,6 +126,15 @@ export ROLLBACK_AUTHORIZED=true
 export ROLLBACK_OPERATOR
 export ROLLBACK_REASON
 export TARGET_LTS_VERSION
+if [ -n "${PROD_FRONTEND_URL:-${FRONTEND_URL:-}}" ]; then
+  export FRONTEND_URL="${PROD_FRONTEND_URL:-${FRONTEND_URL:-}}"
+fi
+if [ -n "${PROD_API_URL:-${API_URL:-}}" ]; then
+  export API_URL="${PROD_API_URL:-${API_URL:-}}"
+fi
+if [ -n "${PROD_CORS_ALLOWED_ORIGINS:-${CORS_ALLOWED_ORIGINS:-}}" ]; then
+  export CORS_ALLOWED_ORIGINS="${PROD_CORS_ALLOWED_ORIGINS:-${CORS_ALLOWED_ORIGINS:-}}"
+fi
 
 ansible-galaxy collection install -r requirements.yml -p collections
 export ANSIBLE_CONFIG="$PWD/ansible.cfg"

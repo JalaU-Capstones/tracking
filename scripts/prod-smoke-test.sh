@@ -45,7 +45,12 @@ TMP="$(mktemp -d)"
 cleanup() {
   rm -rf "$TMP"
 }
-trap cleanup EXIT HUP INT TERM
+on_signal() {
+  cleanup
+  exit 1
+}
+trap cleanup EXIT
+trap on_signal HUP INT TERM
 
 BODY="$TMP/body"
 HEADERS="$TMP/headers"

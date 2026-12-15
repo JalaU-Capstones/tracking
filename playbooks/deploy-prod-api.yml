@@ -27,6 +27,10 @@
     - name: Gather host facts
       ansible.builtin.setup:
   tasks:
+    - name: Initialize post-deploy validation state
+      ansible.builtin.set_fact:
+        qatu_prod_post_deploy_started: false
+
     - name: Deploy and verify the production API
       block:
         - name: Deploy the Blue/Green API candidate
@@ -36,22 +40,35 @@
         - name: Switch the reverse proxy to the active API slot
           ansible.builtin.include_role:
             name: reverse-proxy
+          when: not (qatu_api_commit_final_blue | default(false) | bool)
 
-        - name: Copy the bounded production smoke suite to the target
-          ansible.builtin.copy:
-            src: "{{ playbook_dir }}/../scripts/prod-smoke-test.sh"
-            dest: /tmp/qatu-prod-smoke-test.sh
-            owner: root
-            group: root
-            mode: "0700"
+        - name: Mark start of post-deploy validation after traffic cutover
+          ansible.builtin.set_fact:
+            qatu_prod_post_deploy_started: true
 
-        - name: Run the production smoke suite on the production host
+        - name: Verify active API host port health on the production host
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ api_host_port | default('5000') }}/health"
+            status_code: 200
+            timeout: 5
+          register: qatu_prod_host_port_health
+          retries: 5
+          delay: 2
+          until: qatu_prod_host_port_health.status | default(0) == 200
+
+        - name: Run the production smoke suite
           ansible.builtin.command:
             argv:
               - timeout
+              - "-k"
+              - "10"
               - "180"
               - sh
-              - /tmp/qatu-prod-smoke-test.sh
+              - "{{ playbook_dir }}/../scripts/prod-smoke-test.sh"
+          args:
+            chdir: "{{ playbook_dir }}/.."
+          delegate_to: localhost
+          become: false
           environment:
             API_URL: "{{ api_url }}"
             FRONTEND_URL: "{{ frontend_url }}"
@@ -61,11 +78,6 @@
             ENV_FILE_PATH: ""
           register: qatu_prod_smoke
           changed_when: false
-
-        - name: Remove the temporary production smoke suite
-          ansible.builtin.file:
-            path: /tmp/qatu-prod-smoke-test.sh
-            state: absent
 
         - name: Enforce RUN_SEEDS=false in the active API container
           ansible.builtin.command:
@@ -84,12 +96,16 @@
           ansible.builtin.set_fact:
             qatu_prod_smoke_failed: >-
               {{
-                (
-                  ansible_failed_task.name | default('')
-                ) in [
-                  'Run the production smoke suite',
-                  'Enforce RUN_SEEDS=false in the active API container'
-                ]
+                (qatu_prod_post_deploy_started | default(false) | bool)
+                or (
+                  (
+                    ansible_failed_task.name | default('')
+                  ) in [
+                    'Verify active API host port health on the production host',
+                    'Run the production smoke suite',
+                    'Enforce RUN_SEEDS=false in the active API container'
+                  ]
+                )
               }}
 
         - name: Restore the retained prior LTS release
@@ -159,6 +175,8 @@
             - name: Re-apply the reverse proxy after automated rollback
               ansible.builtin.include_role:
                 name: reverse-proxy
+              vars:
+                qatu_api_commit_final_blue: true
 
             - name: Fail the deployment after automated rollback
               ansible.builtin.fail:

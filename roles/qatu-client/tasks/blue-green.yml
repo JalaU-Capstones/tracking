@@ -115,11 +115,12 @@
   ansible.builtin.debug:
     msg: >-
       Redundant deployment skipped: candidate client image_version
-      {{ client_image_version }} matches the currently active blue
-      release. Set DEPLOY_FORCE=true only to force a cutover.
+      {{ client_image_version }} matches the currently active
+      {{ qatu_client_recorded_slot }} release. Set DEPLOY_FORCE=true only
+      to force a cutover.
   when:
     - not (qatu_client_rollback_requested | bool)
-    - qatu_client_recorded_slot == 'blue'
+    - qatu_client_recorded_slot in ['blue', 'green']
     - qatu_client_active_release_file is not skipped
     - qatu_client_active_release_file.content is defined
     - not (qatu_client_active_release_file.failed | default(false))
@@ -130,7 +131,7 @@
   ansible.builtin.meta: end_host
   when:
     - not (qatu_client_rollback_requested | bool)
-    - qatu_client_recorded_slot == 'blue'
+    - qatu_client_recorded_slot in ['blue', 'green']
     - qatu_client_active_release_file is not skipped
     - qatu_client_active_release_file.content is defined
     - not (qatu_client_active_release_file.failed | default(false))

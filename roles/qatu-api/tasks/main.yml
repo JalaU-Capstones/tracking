@@ -799,6 +799,14 @@
         qatu_api_commit_final_blue: true
       when: qatu_api_candidate_slot == 'green'
 
+    - name: Set canonical Blue fact for cold-start LB switch
+      ansible.builtin.set_fact:
+        qatu_api_commit_final_blue: true
+      when:
+        - not (qatu_api_rollback_requested | default(false) | bool)
+        - qatu_api_candidate_slot == 'blue'
+        - qatu_api_active_slot == 'none'
+
     - name: Establish canonical Blue and switch LB for a cold-start deployment
       ansible.builtin.include_role:
         name: reverse-proxy
@@ -808,6 +816,13 @@
         - not (qatu_api_rollback_requested | default(false) | bool)
         - qatu_api_candidate_slot == 'blue'
         - qatu_api_active_slot == 'none'
+
+    - name: Set canonical Blue fact for rollback LB switch
+      ansible.builtin.set_fact:
+        qatu_api_commit_final_blue: true
+      when:
+        - qatu_api_rollback_requested | default(false) | bool
+        - qatu_api_candidate_slot == 'blue'
 
     - name: Switch LB back to canonical Blue after rollback
       ansible.builtin.include_role:
@@ -1004,6 +1019,11 @@
         - qatu_api_candidate_slot == 'green'
         - >-
           qatu_api_prior_green_release is not defined
+          or
+          (
+            qatu_api_prior_green_release.image_version | default('')
+            | length == 0
+          )
           or
           (
             qatu_api_prior_green_release.image_version | default('')

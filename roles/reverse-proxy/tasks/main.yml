@@ -340,6 +340,7 @@
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
     - qatu_api_previous_active_slot | default('none') != 'none'
+    - not (qatu_api_commit_final_blue | default(false) | bool)
   tags: [reverse-proxy, switch]
 
 - name: Retain previous release after successful LB switch
@@ -363,6 +364,7 @@
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
     - qatu_api_previous_active_slot | default('none') != 'none'
+    - not (qatu_api_commit_final_blue | default(false) | bool)
   tags: [reverse-proxy, switch]
 
 - name: Record active slot after successful LB switch
@@ -376,7 +378,6 @@
     - qatu_lb_commit_api | default(true) | bool
     - qatu_api_blue_green_enabled | default(false) | bool
     - qatu_api_active_container_name is defined
-    - qatu_api_previous_active_slot | default('none') != 'none'
   tags: [reverse-proxy, switch]
 
 - name: Check candidate release metadata after LB switch
